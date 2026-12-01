@@ -215,7 +215,7 @@ export interface Suppression {
 export interface NumberProvider {
   id: string;
   name: string;
-  apiKind: string;
+  apiKind: 'manual' | 'sms_webhook' | 'voice_transcription' | 'twilio';
   createdAt: string;
 }
 
@@ -230,7 +230,27 @@ export interface InventoryNumber {
   quarantineUntil: string | null;
   notes: string | null;
   acquiredAt: string;
+  /** SID do número na Twilio (PN…), quando é de lá. */
+  providerRef: string | null;
 }
+
+/** Número à venda na Twilio. */
+export interface AvailableNumber {
+  phoneNumber: string;
+  locality: string | null;
+  region: string | null;
+  addressRequirements?: string;
+  voice: boolean;
+  sms: boolean;
+}
+
+export type CodeRequestStatus =
+  | 'waiting'
+  | 'listening'
+  | 'captured'
+  | 'verified'
+  | 'failed'
+  | 'expired';
 
 export interface TenantNumber {
   assignment: {
@@ -240,6 +260,7 @@ export interface TenantNumber {
     phoneNumberId: string | null;
     phoneE164: string | null;
     inventoryStatus: string | null;
+    providerKind: NumberProvider['apiKind'] | null;
   } | null;
   phoneNumber: {
     id: string;
@@ -250,6 +271,13 @@ export interface TenantNumber {
     registrationStatus: string | null;
     registrationError: string | null;
     registeredAt: string | null;
+  } | null;
+  /** Ligação de código (Twilio): a plataforma atende e confirma sozinha. */
+  codeRequest: {
+    status: CodeRequestStatus;
+    error: string | null;
+    expiresAt: string;
+    updatedAt: string;
   } | null;
 }
 

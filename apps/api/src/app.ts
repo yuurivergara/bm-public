@@ -28,8 +28,11 @@ import { ImportProcessor } from './contacts/import-processor.service';
 import { ImportsService } from './contacts/imports.service';
 import { CoreModule } from './core/core.module';
 import { HealthController } from './health/health.controller';
+import { NumberCodeService } from './numbers/number-code.service';
 import { NumbersController } from './numbers/numbers.controller';
 import { NumbersService } from './numbers/numbers.service';
+import { TwilioService } from './numbers/twilio.service';
+import { TwilioVoiceController } from './numbers/twilio-voice.controller';
 import { ConnectController, OnboardingLinksController } from './onboarding/onboarding.controller';
 import { OnboardingService } from './onboarding/onboarding.service';
 import { TEMPLATE_WEBHOOK_HANDLERS } from './templates/template-handlers';
@@ -74,6 +77,7 @@ class AppModule {
         TenantsController,
         AssetsController,
         NumbersController,
+        TwilioVoiceController,
         TemplatesController,
         ContactsController,
         CampaignsController,
@@ -90,6 +94,8 @@ class AppModule {
         WebhookSecretsService,
         AssetsService,
         NumbersService,
+        TwilioService,
+        NumberCodeService,
         TemplatesService,
         ImportsService,
         ImportProcessor,
@@ -212,6 +218,8 @@ export async function createApp(
       { path: 'readyz', method: RequestMethod.GET },
       { path: 'webhooks/meta', method: RequestMethod.GET },
       { path: 'webhooks/meta', method: RequestMethod.POST },
+      { path: 'webhooks/twilio/voice', method: RequestMethod.POST },
+      { path: 'webhooks/twilio/voice/code', method: RequestMethod.POST },
     ],
   });
   await serveWebPanel(app, config.WEB_DIST_DIR);

@@ -99,3 +99,27 @@ Os dados mudam a pergunta. Ela começou como "qual provedor tem o número mais b
 6. Se existe uma cláusula explícita contra contornar punições nos termos da WhatsApp Business Solution.
 7. O limite de `request_code` e a validade do código, que a Meta não documenta.
 8. Teste prático: comprar um fixo +55 na Twilio e registrá-lo com código por ligação no staging antes de adotar o provedor.
+
+## Integração implementada (01/12/2026)
+
+Decisão do Yuri em 01/12: **o número é sempre do operador**, nunca do cliente. Feito (PR "Twilio"):
+
+- Fornecedor `twilio` no Estoque: busca de fixos com voz por DDD (`AvailablePhoneNumbers/BR/Local.json?VoiceEnabled=true`;
+  `AreaCode` só vale para EUA/Canadá, então o DDD é filtrado pelo prefixo), compra (`IncomingPhoneNumbers.json` com
+  `VoiceUrl` já apontado e `BundleSid`/`AddressSid` do .env), importação de número comprado no console (reaponta o
+  `VoiceUrl`) e cancelamento (`DELETE`, só número livre). Fontes: twilio.com/docs/phone-numbers/api/*.
+- Código por ligação: pedir código num número Twilio força `code_method=VOICE` e abre um `number_code_requests`
+  (15 min). A ligação chega em `/webhooks/twilio/voice` (assinatura `X-Twilio-Signature` validada; ligação sem pedido
+  em aberto recebe `<Reject/>`), é atendida com `<Gather input="speech" speechModel="phone_call" language="pt-BR">`
+  (até 3 tentativas) e o código vai direto para `verify_code` + `register`. **Mudança em relação à tabela acima:**
+  `<Record>` + transcrição local foi trocado por `<Gather>` de fala, porque a transcrição da Twilio é só em inglês e
+  a VPS não tem transcritor; o `<Gather>` de fala custa US$ 0,02 por uso.
+- Credenciais: `deploy/set-twilio.sh [--prod]` (Account SID + Auth Token, que também assina os webhooks).
+
+⚠️ A validar na primeira compra real: (1) se a compra BR exige `BundleSid` e/ou `AddressSid` (a página regulatória
+diz que o fixo "not available to Individuals" e pede CNPJ + endereço no Brasil); (2) em que idioma a Meta lê o código
+na ligação com `language=pt_BR` e se o reconhecimento de fala pega os 6 dígitos; (3) conta trial não serve: não
+compra fora dos EUA e só recebe ligação de números verificados.
+
+**Embedded Signup:** a v4 não deixa pular a tela do número (docs/10 §13). Para o cliente usar o número do
+operador no fluxo, o caminho oficial são os **números pré-verificados** — próximo passo.

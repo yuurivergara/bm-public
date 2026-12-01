@@ -8,7 +8,7 @@ import { NumbersService } from './numbers.service';
 const providerSchema = z
   .object({
     name: z.string().trim().min(2).max(80),
-    apiKind: z.enum(['manual', 'sms_webhook', 'voice_transcription']).default('manual'),
+    apiKind: z.enum(['manual', 'sms_webhook', 'voice_transcription', 'twilio']).default('manual'),
   })
   .strict();
 
@@ -24,6 +24,23 @@ const inventorySchema = z
 const inventoryQuery = z.object({
   status: z.enum(['available', 'verifying', 'active', 'quarantine', 'cancelled']).optional(),
 });
+
+const availableQuery = z.object({
+  areaCode: z
+    .string()
+    .regex(/^[1-9][0-9]$/, 'DDD com 2 dígitos')
+    .optional(),
+});
+
+const purchaseSchema = z
+  .object({
+    phone: z.string().trim().min(8).max(20),
+    monthlyCostBrl: z.number().min(0).max(100_000),
+    notes: z.string().trim().max(500).nullish(),
+  })
+  .strict();
+
+const cancelSchema = z.object({ reason: z.string().trim().min(3).max(300) }).strict();
 
 const assignSchema = z
   .object({
@@ -72,6 +89,39 @@ export class NumbersController {
     @Ctx() ctx: RequestContext,
   ) {
     return this.numbers.createProvider(body, ctx);
+  }
+
+  /** Números à venda na Twilio (fornecedor 'twilio'). */
+  @Get('number-providers/:providerId/available')
+  @RequirePermission('numbers.manage')
+  async available(
+    @Param('providerId', ParseUUIDPipe) providerId: string,
+    @Query(new ZodPipe(availableQuery)) q: z.infer<typeof availableQuery>,
+  ) {
+    return { data: await this.numbers.searchAvailable(providerId, q.areaCode) };
+  }
+
+  /** Compra na Twilio e põe no estoque (gasta saldo da conta Twilio). */
+  @Post('number-providers/:providerId/purchase')
+  @RequirePermission('numbers.manage')
+  purchase(
+    @Param('providerId', ParseUUIDPipe) providerId: string,
+    @Body(new ZodPipe(purchaseSchema)) body: z.infer<typeof purchaseSchema>,
+    @Ctx() ctx: RequestContext,
+  ) {
+    return this.numbers.purchase(providerId, body, ctx);
+  }
+
+  /** Tira do estoque; se for da Twilio, cancela a linha lá (irreversível). */
+  @Post('number-inventory/:inventoryId/cancel')
+  @HttpCode(200)
+  @RequirePermission('numbers.manage')
+  cancel(
+    @Param('inventoryId', ParseUUIDPipe) inventoryId: string,
+    @Body(new ZodPipe(cancelSchema)) body: z.infer<typeof cancelSchema>,
+    @Ctx() ctx: RequestContext,
+  ) {
+    return this.numbers.cancelInventory(inventoryId, body.reason, ctx);
   }
 
   @Get('number-inventory')

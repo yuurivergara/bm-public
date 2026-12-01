@@ -97,10 +97,18 @@ export const useSuppressions = (id: string) =>
     queryFn: () => api.get<{ total: number; data: Suppression[] }>(`${t(id)}/suppressions`),
   });
 
+/** Enquanto a plataforma espera/atende a ligação da Meta (Twilio), consulta a cada 3 s. */
+const LISTENING = ['waiting', 'listening', 'captured'];
 export const useTenantNumber = (id: string) =>
   useQuery({
     queryKey: keys.tenantNumber(id),
     queryFn: () => api.get<TenantNumber>(`${t(id)}/number`),
+    refetchInterval: (q) => {
+      const cr = q.state.data?.codeRequest;
+      return cr && LISTENING.includes(cr.status) && new Date(cr.expiresAt) > new Date()
+        ? 3000
+        : false;
+    },
   });
 
 export const fetchCampaigns = (id: string) =>

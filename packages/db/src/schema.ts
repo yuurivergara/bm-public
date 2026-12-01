@@ -300,7 +300,7 @@ export const webhookEvents = pgTable('webhook_events', {
 
 // ---------------------------------------------------------------- S3: números e templates
 
-export type NumberProviderKind = 'manual' | 'sms_webhook' | 'voice_transcription';
+export type NumberProviderKind = 'manual' | 'sms_webhook' | 'voice_transcription' | 'twilio';
 export type InventoryStatus = 'available' | 'verifying' | 'active' | 'quarantine' | 'cancelled';
 
 export const numberProviders = pgTable('number_providers', {
@@ -325,6 +325,40 @@ export const numberInventory = pgTable('number_inventory', {
   notes: text('notes'),
   acquiredAt: ts('acquired_at').notNull().defaultNow(),
   cancelledAt: ts('cancelled_at'),
+  /** SID do número no fornecedor (Twilio: PN…). */
+  providerRef: text('provider_ref').unique(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export type CodeRequestStatus =
+  | 'waiting'
+  | 'listening'
+  | 'captured'
+  | 'verified'
+  | 'failed'
+  | 'expired';
+
+/** Pedido de código por ligação à espera da chamada da Meta (sem RLS: migration 0008). */
+export const numberCodeRequests = pgTable('number_code_requests', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  inventoryId: uuid('inventory_id')
+    .notNull()
+    .references(() => numberInventory.id),
+  phoneNumberId: uuid('phone_number_id')
+    .notNull()
+    .references(() => phoneNumbers.id, { onDelete: 'cascade' }),
+  status: text('status').$type<CodeRequestStatus>().notNull().default('waiting'),
+  language: text('language').notNull().default('pt-BR'),
+  callSid: text('call_sid'),
+  attempts: integer('attempts').notNull().default(0),
+  codeEnc: bytea('code_enc'),
+  keyId: text('key_id'),
+  error: text('error'),
+  expiresAt: ts('expires_at').notNull(),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
@@ -680,6 +714,7 @@ export const schema = {
   numberProviders,
   numberInventory,
   numberAssignments,
+  numberCodeRequests,
   messageTemplates,
   contactImports,
   contactImportJobs,

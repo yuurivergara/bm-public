@@ -6,6 +6,7 @@ import {
   metaConnections,
   type NumberProviderKind,
   numberAssignments,
+  numberCodeRequests,
   numberInventory,
   numberProviders,
   orm,
@@ -31,8 +32,10 @@ import type { RequestContext } from '../common/request-context';
 import { APP_CONFIG, type AppConfig } from '../config/config';
 import { AuditService } from '../core/audit.service';
 import { DB, KEY_PROVIDER, META_CLIENT } from '../core/tokens';
+import { TwilioApiError } from './twilio';
+import { TwilioService } from './twilio.service';
 
-const { and, asc, eq, isNull, ne, or, lte, sql } = orm;
+const { and, asc, desc, eq, inArray, isNull, ne, or, lte, sql } = orm;
 
 export interface ProviderInput {
   name: string;
@@ -41,6 +44,13 @@ export interface ProviderInput {
 
 export interface InventoryInput {
   providerId: string;
+  phone: string;
+  monthlyCostBrl: number;
+  notes?: string | null;
+}
+
+export interface PurchaseInput {
+  /** Número escolhido na busca, em E.164. */
   phone: string;
   monthlyCostBrl: number;
   notes?: string | null;
@@ -74,6 +84,7 @@ export class NumbersService {
     @Inject(META_CLIENT) private readonly meta: MetaClient,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly audit: AuditService,
+    private readonly twilio: TwilioService,
   ) {}
 
   // ------------------------------------------------------------------ provedores
@@ -130,12 +141,166 @@ export class NumbersService {
 
   async addInventory(input: InventoryInput, ctx: RequestContext) {
     const e164 = this.parseOperatorNumber(input.phone);
+    const provider = await this.provider(input.providerId);
+    // Número já comprado na Twilio: confere que é desta conta e aponta o webhook de voz para cá.
+    let providerRef: string | null = null;
+    if (provider.apiKind === 'twilio') {
+      try {
+        const owned = await this.twilio.client().findOwned(e164);
+        if (!owned) {
+          throw new AppError(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            'twilio_number_not_owned',
+            'Este número não está na conta da Twilio; compre-o pela busca do painel',
+          );
+        }
+        await this.twilio.client().setVoiceUrl(owned.sid, this.twilio.voiceUrl());
+        providerRef = owned.sid;
+      } catch (err) {
+        throw this.twilio.error(err);
+      }
+    }
+    return this.insertInventory(
+      { ...input, phoneE164: e164, providerRef, action: 'number_inventory.create' },
+      ctx,
+    );
+  }
+
+  /** Busca números fixos com voz à venda na Twilio (DDD opcional). */
+  async searchAvailable(providerId: string, areaCode?: string) {
+    const provider = await this.provider(providerId);
+    this.assertTwilio(provider.apiKind);
+    try {
+      const found = await this.twilio.client().searchLocal('BR', { areaCode });
+      return found.filter((n) => n.voice);
+    } catch (err) {
+      throw this.twilio.error(err);
+    }
+  }
+
+  /**
+   * Compra o número na Twilio (já com o webhook de voz apontado para a plataforma) e o põe no
+   * estoque. Número brasileiro exige o pacote regulatório aprovado (TWILIO_BUNDLE_SID).
+   */
+  async purchase(providerId: string, input: PurchaseInput, ctx: RequestContext) {
+    const e164 = this.parseOperatorNumber(input.phone);
+    const provider = await this.provider(providerId);
+    this.assertTwilio(provider.apiKind);
+    const [dup] = await this.handle.db
+      .select({ id: numberInventory.id })
+      .from(numberInventory)
+      .where(eq(numberInventory.phoneE164, e164));
+    if (dup) throw new AppError(HttpStatus.CONFLICT, 'number_exists', 'Número já está no estoque');
+    let bought: { sid: string };
+    try {
+      bought = await this.twilio.client().buy({
+        phoneNumber: e164,
+        voiceUrl: this.twilio.voiceUrl(),
+        friendlyName: 'bm-platform',
+        bundleSid: this.config.TWILIO_BUNDLE_SID,
+        addressSid: this.config.TWILIO_ADDRESS_SID,
+      });
+    } catch (err) {
+      throw this.twilio.error(err);
+    }
+    return this.insertInventory(
+      {
+        providerId,
+        phoneE164: e164,
+        monthlyCostBrl: input.monthlyCostBrl,
+        notes: input.notes,
+        providerRef: bought.sid,
+        action: 'number_inventory.purchase',
+      },
+      ctx,
+    );
+  }
+
+  /**
+   * Cancela um número que não está com cliente (disponível ou em quarentena): libera na Twilio,
+   * quando é de lá, e tira do estoque. Não há volta: a Twilio pode vender o número para outro.
+   */
+  async cancelInventory(inventoryId: string, reason: string, ctx: RequestContext) {
+    const [inv] = await this.handle.db
+      .select({
+        id: numberInventory.id,
+        status: numberInventory.status,
+        phoneE164: numberInventory.phoneE164,
+        providerRef: numberInventory.providerRef,
+        apiKind: numberProviders.apiKind,
+      })
+      .from(numberInventory)
+      .innerJoin(numberProviders, eq(numberProviders.id, numberInventory.providerId))
+      .where(eq(numberInventory.id, inventoryId));
+    if (!inv) throw new NotFoundException('Número do estoque não encontrado');
+    if (inv.status !== 'available' && inv.status !== 'quarantine') {
+      throw new AppError(
+        HttpStatus.CONFLICT,
+        'number_in_use',
+        'Só dá para cancelar número disponível ou em quarentena; libere o cliente antes',
+      );
+    }
+    if (inv.apiKind === 'twilio' && inv.providerRef) {
+      try {
+        await this.twilio.client().release(inv.providerRef);
+      } catch (err) {
+        // 404: já não está na conta (cancelado no console da Twilio)
+        if (!(err instanceof TwilioApiError && err.status === 404)) throw this.twilio.error(err);
+      }
+    }
     return this.handle.db.transaction(async (tx) => {
-      const [provider] = await tx
-        .select({ id: numberProviders.id })
-        .from(numberProviders)
-        .where(eq(numberProviders.id, input.providerId));
-      if (!provider) throw new NotFoundException('Provedor não encontrado');
+      const [row] = await tx
+        .update(numberInventory)
+        .set({ status: 'cancelled', cancelledAt: new Date(), updatedAt: new Date() })
+        .where(eq(numberInventory.id, inventoryId))
+        .returning();
+      if (!row) throw new NotFoundException('Número do estoque não encontrado');
+      await this.audit.record(
+        ctx,
+        {
+          action: 'number_inventory.cancel',
+          entityType: 'number_inventory',
+          entityId: row.id,
+          after: { reason, phone: maskPhone(row.phoneE164), released: inv.apiKind === 'twilio' },
+        },
+        tx,
+      );
+      return { ...row, monthlyCostBrl: Number(row.monthlyCostBrl) };
+    });
+  }
+
+  private async provider(providerId: string) {
+    const [provider] = await this.handle.db
+      .select({ id: numberProviders.id, apiKind: numberProviders.apiKind })
+      .from(numberProviders)
+      .where(eq(numberProviders.id, providerId));
+    if (!provider) throw new NotFoundException('Provedor não encontrado');
+    return provider;
+  }
+
+  private assertTwilio(kind: NumberProviderKind) {
+    if (kind !== 'twilio') {
+      throw new AppError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'provider_not_twilio',
+        'Busca e compra por API só existem para o fornecedor Twilio',
+      );
+    }
+  }
+
+  private async insertInventory(
+    input: {
+      providerId: string;
+      phoneE164: string;
+      monthlyCostBrl: number;
+      notes?: string | null;
+      providerRef: string | null;
+      action: string;
+    },
+    ctx: RequestContext,
+  ) {
+    const e164 = input.phoneE164;
+    return this.handle.db.transaction(async (tx) => {
       const [row] = await tx
         .insert(numberInventory)
         .values({
@@ -143,6 +308,7 @@ export class NumbersService {
           phoneE164: e164,
           monthlyCostBrl: input.monthlyCostBrl.toFixed(2),
           notes: input.notes ?? null,
+          providerRef: input.providerRef,
         })
         .onConflictDoNothing({ target: numberInventory.phoneE164 })
         .returning();
@@ -151,7 +317,7 @@ export class NumbersService {
       await this.audit.record(
         ctx,
         {
-          action: 'number_inventory.create',
+          action: input.action,
           entityType: 'number_inventory',
           entityId: row.id,
           after: { ...row, phoneE164: maskPhone(row.phoneE164) },
@@ -378,6 +544,9 @@ export class NumbersService {
   ) {
     const p = await this.phoneWithToken(tenantId, phoneId);
     this.assertStep(p.registrationStatus, ['added', 'code_requested']);
+    // Número da Twilio: fixo, só recebe ligação; a plataforma atende e confirma o código sozinha.
+    const twilioInv = p.inventoryId ? await this.twilioInventory(p.inventoryId) : undefined;
+    if (twilioInv) input = { ...input, method: 'VOICE' };
     try {
       await this.meta.withToken(p.token, p.appSecret).requestCode(p.metaPhoneNumberId, input);
     } catch (err) {
@@ -391,7 +560,46 @@ export class NumbersService {
     await this.setStep(tenantId, phoneId, 'code_requested', ctx, 'number.request_code', {
       method: input.method,
     });
+    if (twilioInv) await this.openCodeRequest(tenantId, phoneId, twilioInv.id, input.language);
     return this.tenantNumber(tenantId);
+  }
+
+  /** Estoque da Twilio por trás do número (undefined = fornecedor manual). */
+  private async twilioInventory(inventoryId: string) {
+    const [inv] = await this.handle.db
+      .select({ id: numberInventory.id })
+      .from(numberInventory)
+      .innerJoin(numberProviders, eq(numberProviders.id, numberInventory.providerId))
+      .where(and(eq(numberInventory.id, inventoryId), eq(numberProviders.apiKind, 'twilio')));
+    return inv;
+  }
+
+  /** Abre a espera pela ligação da Meta (fecha as anteriores do mesmo número). */
+  private async openCodeRequest(
+    tenantId: string,
+    phoneId: string,
+    inventoryId: string,
+    metaLanguage: string,
+  ) {
+    const language = metaLanguage.startsWith('en') ? 'en-US' : 'pt-BR';
+    await this.handle.db.transaction(async (tx) => {
+      await tx
+        .update(numberCodeRequests)
+        .set({ status: 'expired', updatedAt: new Date() })
+        .where(
+          and(
+            eq(numberCodeRequests.inventoryId, inventoryId),
+            inArray(numberCodeRequests.status, ['waiting', 'listening']),
+          ),
+        );
+      await tx.insert(numberCodeRequests).values({
+        tenantId,
+        inventoryId,
+        phoneNumberId: phoneId,
+        language,
+        expiresAt: new Date(Date.now() + this.config.NUMBER_CODE_CALL_TTL_MINUTES * 60_000),
+      });
+    });
   }
 
   /** Passo 3: confirma o código recebido (fallback manual do FR-NUM-04). */
@@ -543,10 +751,15 @@ export class NumbersService {
       .from(numberAssignments)
       .where(isNull(numberAssignments.releasedAt))
       .limit(1);
-    if (!a) return { assignment: null, phoneNumber: null };
+    if (!a) return { assignment: null, phoneNumber: null, codeRequest: null };
     const [inv] = await tx
-      .select({ phoneE164: numberInventory.phoneE164, status: numberInventory.status })
+      .select({
+        phoneE164: numberInventory.phoneE164,
+        status: numberInventory.status,
+        providerKind: numberProviders.apiKind,
+      })
       .from(numberInventory)
+      .innerJoin(numberProviders, eq(numberProviders.id, numberInventory.providerId))
       .where(eq(numberInventory.id, a.inventoryId));
     const phone = a.phoneNumberId
       ? (
@@ -565,9 +778,29 @@ export class NumbersService {
             .where(eq(phoneNumbers.id, a.phoneNumberId))
         )[0]
       : undefined;
+    const [codeRequest] = phone
+      ? await tx
+          .select({
+            status: numberCodeRequests.status,
+            error: numberCodeRequests.error,
+            expiresAt: numberCodeRequests.expiresAt,
+            updatedAt: numberCodeRequests.updatedAt,
+          })
+          .from(numberCodeRequests)
+          .where(eq(numberCodeRequests.phoneNumberId, phone.id))
+          .orderBy(desc(numberCodeRequests.createdAt))
+          .limit(1)
+      : [];
     return {
-      assignment: { ...a, phoneE164: inv?.phoneE164 ?? null, inventoryStatus: inv?.status ?? null },
+      assignment: {
+        ...a,
+        phoneE164: inv?.phoneE164 ?? null,
+        inventoryStatus: inv?.status ?? null,
+        providerKind: inv?.providerKind ?? null,
+      },
       phoneNumber: phone ?? null,
+      /** Ligação de código (Twilio): a plataforma atende e confirma sozinha. */
+      codeRequest: codeRequest ?? null,
     };
   }
 
@@ -624,6 +857,7 @@ export class NumbersService {
         .select({
           metaPhoneNumberId: phoneNumbers.metaPhoneNumberId,
           registrationStatus: phoneNumbers.registrationStatus,
+          inventoryId: phoneNumbers.inventoryId,
           pinEnc: phoneNumbers.twoStepPinEnc,
           tokenEnc: metaConnections.accessTokenEnc,
           appSecretEnc: metaConnections.appSecretEnc,
