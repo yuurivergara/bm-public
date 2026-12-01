@@ -7,6 +7,7 @@ import type {
   Capacity,
   ContactImport,
   ContactList,
+  OnboardingLinks,
   Page,
   Suppression,
   Template,
@@ -29,6 +30,7 @@ export const keys = {
   recipients: (tid: string, cid: string, status: string) =>
     ['recipients', tid, cid, status] as const,
   capacity: (id: string) => ['capacity', id] as const,
+  onboardingLinks: (id: string) => ['onboarding-links', id] as const,
 };
 
 const t = (id: string) => `/tenants/${encodeURIComponent(id)}`;
@@ -51,6 +53,16 @@ export const useAllTenants = () =>
 
 export const useTenant = (id: string) =>
   useQuery({ queryKey: keys.tenant(id), queryFn: () => api.get<Tenant>(t(id)) });
+
+/** Links de conexão; com link pendente, consulta a cada 10 s para ver quando o cliente concluir. */
+export const useOnboardingLinks = (id: string, enabled = true) =>
+  useQuery({
+    queryKey: keys.onboardingLinks(id),
+    queryFn: () => api.get<OnboardingLinks>(`${t(id)}/onboarding-links`),
+    enabled,
+    refetchInterval: (q) =>
+      q.state.data?.links.some((l) => l.status === 'pending') ? 10_000 : false,
+  });
 
 export const useAssets = (id: string, enabled = true) =>
   useQuery({

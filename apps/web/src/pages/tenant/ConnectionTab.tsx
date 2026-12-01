@@ -16,9 +16,10 @@ import {
 import { api, fieldErrors } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, formatNumber, formatPhone } from '../../lib/format';
-import { connectionStatus, phoneStatus, qualityRating } from '../../lib/labels';
+import { connectionMethod, connectionStatus, phoneStatus, qualityRating } from '../../lib/labels';
 import { keys, tenantPath, useAssets } from '../../lib/queries';
 import type { Assets } from '../../lib/types';
+import { FacebookLinkCard } from './FacebookLinkCard';
 
 const webhookUrl = () => `${window.location.origin}/webhooks/meta`;
 
@@ -203,8 +204,10 @@ export function ConnectionTab({ tenantId }: { tenantId: string }) {
     <div className="space-y-6">
       {broken && (
         <Alert tone="danger" title="O token deste cliente parou de funcionar">
-          A Meta recusou o token (expirado ou revogado). Peça um novo token ao cliente e atualize a
-          conexão.
+          A Meta recusou o token (expirado ou revogado).{' '}
+          {broken.method === 'embedded_signup'
+            ? 'Gere um novo link de conexão e peça ao cliente para conectar de novo.'
+            : 'Peça um novo token ao cliente e atualize a conexão.'}
         </Alert>
       )}
       {sync.data?.syncErrors?.length ? (
@@ -219,6 +222,8 @@ export function ConnectionTab({ tenantId }: { tenantId: string }) {
         <Alert tone="ok">Dados atualizados com a Meta.</Alert>
       ) : null}
       {sync.error && <ErrorAlert error={sync.error} />}
+
+      <FacebookLinkCard tenantId={tenantId} connected={connected} />
 
       {connected ? (
         <>
@@ -321,7 +326,7 @@ export function ConnectionTab({ tenantId }: { tenantId: string }) {
                 >
                   <span className="text-muted">
                     Token terminado em <span className="font-mono text-fg">••••{c.tokenLast4}</span>{' '}
-                    · validado em {formatDateTime(c.lastValidatedAt)}
+                    · {connectionMethod(c.method)} · validado em {formatDateTime(c.lastValidatedAt)}
                     {c.ownApp ? ` · app do cliente ${c.metaAppId ?? ''}` : ''}
                   </span>
                   <StatusBadge label={connectionStatus(c.status)} />
@@ -337,7 +342,7 @@ export function ConnectionTab({ tenantId }: { tenantId: string }) {
                   </div>
                 ) : (
                   <Button variant="secondary" onClick={() => setShowForm(true)}>
-                    Trocar token ou conectar outra conta
+                    Trocar token manualmente
                   </Button>
                 )}
               </div>
@@ -346,13 +351,19 @@ export function ConnectionTab({ tenantId }: { tenantId: string }) {
         </>
       ) : can('assets.write') ? (
         <Card
-          title="Conectar o WhatsApp do cliente"
-          description="Leva poucos minutos com os dados certos em mãos."
+          title="Outra forma: conectar por token"
+          description="Para cliente que já tem app próprio na Meta. Prefira o link pelo Facebook acima."
         >
-          <div className="space-y-5">
-            <HelpBox />
-            <ConnectForm tenantId={tenantId} reconnect={false} />
-          </div>
+          {showForm ? (
+            <div className="space-y-5">
+              <HelpBox />
+              <ConnectForm tenantId={tenantId} reconnect={false} />
+            </div>
+          ) : (
+            <Button variant="secondary" onClick={() => setShowForm(true)}>
+              Conectar por token
+            </Button>
+          )}
         </Card>
       ) : (
         <Alert tone="info">O WhatsApp deste cliente ainda não foi conectado.</Alert>

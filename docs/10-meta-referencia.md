@@ -1598,3 +1598,59 @@ Fontes (lidas em 2026-11-23): `templates/overview` ("Example template send paylo
   de texto e de mídia (imagem/vídeo/documento por link ou id), parâmetros de botão **quick_reply** (`payload`), e
   `biz_opaque_callback_data` (existência e tamanho).
 - `language.policy`: não encontrado nas páginas lidas (não enviamos).
+
+## 13. Embedded Signup (Tech Provider) — S7
+
+Fontes (lidas em 2026-12-01; prefixo `WA/embedded-signup/`): `overview.md`, `implementation.md`,
+`onboarding-customers-as-a-tech-provider.md`, `version-4.md`, `version-5.md`, `pre-filled-data.md`,
+`bypass-phone-addition.md`, `default-flow.md`, `errors.md`; `WA/solution-providers/get-started-for-tech-providers.md`.
+
+**Pré-requisitos (status em 01/12/2026):** App Review do app **Vendra** (`1735730090868137`, portfolio Comano Tech)
+aprovado em 01/12 com acesso avançado a `whatsapp_business_messaging` e `whatsapp_business_management`
+(sem o management, chamadas em ativos de outros portfolios dão erro 200). O app ainda está *Unpublished*: em modo de
+desenvolvimento as permissões só aparecem para admins/devs/testers do app.
+
+**Configuração (painel do app):**
+- *Facebook Login for Business → Configurações → Client OAuth settings*: Client OAuth login, Web OAuth login, Enforce
+  HTTPS, Embedded Browser OAuth Login, Strict Mode e **Login with the JavaScript SDK** = Sim; domínio do painel em
+  *Allowed domains* e *Valid OAuth redirect URIs* (só HTTPS, certificado válido).
+- *Facebook Login for Business → Configurations*: criar configuração pelo template "WhatsApp Embedded Signup
+  Configuration With 60 Expiration Token" ou variação "WhatsApp Embedded Signup"; selecionar os produtos (isso põe a
+  configuração em **v4**). O ID vira `META_ES_CONFIG_ID`.
+- Webhook do app (*Use cases → Connect on WhatsApp → Customize → Configuration*): `https://<painel>/webhooks/meta`.
+  **Não dá para configurar por API**: `/{app-id}/subscriptions` não aceita `whatsapp_business_account` ("Os webhooks
+  do WhatsApp devem ser configurados usando o Painel de Apps", `graph-api/reference/app/subscriptions`). Assinar também
+  `account_update`.
+- v2/v3 foram descontinuadas em 15/10/2026. v5 (20/10/2026) liga por padrão o onboarding de número do WhatsApp
+  Business app (coexistência) e troca `waba_id` por `messaging_account_ids`; o resto é igual à v4. ⚠️ Fim do suporte à
+  v4: não encontrado. Usamos o snippet da v4 (sem `extras.version`), e a página aceita os dois formatos.
+
+**Página (`implementation.md`):** SDK `https://connect.facebook.net/<locale>/sdk.js`;
+`FB.init({ appId, autoLogAppEvents: true, xfbml: true, version: 'v27.0' })`;
+`FB.login(cb, { config_id, response_type: 'code', override_default_response_type: true, extras: { setup: {} } })`;
+o callback lê `response.authResponse.code` (só no Finish; **vale 5 minutos**).
+Evento de sessão: `window` `message` com `event.origin` terminando em `facebook.com`, `data.type === 'WA_EMBEDDED_SIGNUP'`:
+- `FINISH` → `data: { phone_number_id, waba_id, business_id, … }` (v5: `messaging_account_ids[]` no lugar de `waba_id`;
+  `FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING` quando `is_on_biz_app`).
+- `CANCEL` → `data: { current_step }` (`ASSET_SELECTION`, `ASSET_CREATION`, `PHONE_NUMBER_SETUP`,
+  `PHONE_NUMBER_VERIFICATION`, …).
+- `ERROR` → `data: { error_message, error_code, session_id, timestamp }`. Códigos em `errors.md` (ex.: 2655111 = app
+  sem acesso avançado; 3441070 = número em uso no WhatsApp; 2388098 = limite de WABAs antes da verificação).
+
+**Servidor (`onboarding-customers-as-a-tech-provider.md`), todos server-to-server:**
+1. Troca: `GET /oauth/access_token?client_id=<APP_ID>&client_secret=<APP_SECRET>&code=<CODE>` (sem `redirect_uri`) →
+   `{ "access_token": "<BUSINESS_TOKEN>", "token_type": "bearer" }`. É o **token de negócio** (business integration
+   system user); Tech Provider só usa esse. ⚠️ Validade não informada.
+2. `POST /<WABA_ID>/subscribed_apps` → `{ "success": true }` (§4.5).
+3. `POST /<PHONE_NUMBER_ID>/register` `{ messaging_product: "whatsapp", pin: "<6 dígitos>" }` → `{ "success": true }`
+   (o fluxo já fez add + request_code + verify_code, §10).
+4. O **cliente cadastra a forma de pagamento** no WhatsApp Manager ("Once your customer adds a payment method, they are
+   fully onboarded"). Tech Provider não compartilha linha de crédito.
+
+Nossa conferência extra: os IDs vêm do navegador, então o servidor roda `debug_token` (§4.7) e só aceita a WABA que está
+em `granular_scopes[whatsapp_business_management].target_ids`, exigindo os dois escopos do WhatsApp.
+
+**Limites:** 10 novas contas do WhatsApp por 7 dias móveis por padrão; 200 com verificação da empresa + App Review +
+Access Verification (`overview.md`). Números pré-verificados (`pre-filled-data.md`, `setup.preVerifiedPhone.ids`) e
+`featureType: 'only_waba_sharing'` (pular a tela do número) existem, mas não estão implementados.
+⚠️ A "regra de 14 dias" anotada no §10 não foi encontrada nessas páginas.

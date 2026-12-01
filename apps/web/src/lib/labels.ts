@@ -196,3 +196,22 @@ export const LEGAL_BASIS_OPTIONS = [
   },
   { value: 'execucao_contrato', text: 'Faz parte de um contrato ou compra (execução de contrato)' },
 ] as const;
+
+export const onboardingLinkStatus = (s: string) =>
+  pick(
+    {
+      pending: { text: 'Aguardando o cliente', tone: 'info' },
+      completed: { text: 'Usado: conectado', tone: 'ok' },
+      revoked: { text: 'Cancelado', tone: 'neutral' },
+      expired: { text: 'Expirado', tone: 'neutral' },
+    },
+    s,
+  );
+
+/** Como a conexão foi feita. */
+export const connectionMethod = (m: string) =>
+  m === 'embedded_signup'
+    ? 'pelo Facebook (Tech Provider)'
+    : m === 'partner_share'
+      ? 'por token'
+      : 'manual';

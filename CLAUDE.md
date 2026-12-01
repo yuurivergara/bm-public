@@ -78,7 +78,12 @@ Definição de pronto: lint, typecheck e testes verdes; CI (`.github/workflows/c
 - ✅ Produção (23/11): pilha `bm-prod` em `/opt/bm-prod`, https://painel.179-197-76-7.sslip.io, Graph API real;
   promovida do staging com `deploy/prod-init.sh [sha7]` (o Actions só implanta o staging). Pendente do Yuri:
   `set-meta-app.sh --prod`, `set-backup-r2.sh --prod`, parar Vendra/bms/copy-whats.
-- ⏳ Próximo: ondas/agendamento/relatórios, reenvio de `uncertain`, Tech Provider + Embedded Signup (S7–S8).
+- 🟡 S7 Embedded Signup (Tech Provider, app **Vendra** `1735730090868137`, App Review aprovado em 01/12): links de uso
+  único (`onboarding_links`, migration 0007), página pública `/connect/:token`, troca do código + `debug_token` +
+  cadastro + webhooks + registro do número (`apps/api/src/onboarding/`). Ref. docs/10 §13. 220 testes. Falta na Meta:
+  publicar o app, domínio no FBL4B, criar a configuração (`META_ES_CONFIG_ID`) e o webhook do app.
+- ⏳ Próximo: ondas/agendamento/relatórios, reenvio de `uncertain`, números pré-verificados. Provedor de números:
+  parecer em `docs/11-provedores-de-numeros.md` (Twilio fixo +55 com código por voz).
 - 🟡 Infra (D-16/D-16a/D-16b): staging no ar em https://bm.179-197-76-7.sslip.io (VPS BMS, `/opt/bm-platform`,
   projeto compose `bm-platform`, com meta-sim). Deploy oficial: Actions → GHCR → `ssh deploy@… "deploy <sha>"`
   (comando forçado `deploy/bm-deploy.sh`); ponte manual `deploy/vps-deploy.sh`; teste ponta a ponta

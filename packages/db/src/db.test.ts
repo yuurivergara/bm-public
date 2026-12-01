@@ -30,6 +30,7 @@ const RLS_EXEMPT = new Set([
   'meta_asset_routes',
   'contact_import_jobs',
   'campaign_dispatch',
+  'onboarding_links',
 ]);
 
 describe('migrations', () => {

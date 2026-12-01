@@ -45,6 +45,20 @@ const schema = z.object({
   /** Token do desafio de verificação do webhook (hub.verify_token). Obrigatório em staging/prod. */
   META_WEBHOOK_VERIFY_TOKEN: z.string().min(16).optional(),
   META_HTTP_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  /**
+   * Embedded Signup (Tech Provider, S7): ID da configuração do Facebook Login for Business
+   * (variação "WhatsApp Embedded Signup"). Sem ele, os links de conexão ficam desligados.
+   */
+  META_ES_CONFIG_ID: z.string().regex(/^\d+$/).optional(),
+  /** URL pública do painel usada nos links de conexão (ex.: https://painel.exemplo.com). */
+  PUBLIC_BASE_URL: z.string().url().optional(),
+  /** Validade do link de conexão de uso único (FR-PROV-01). */
+  ONBOARDING_LINK_TTL_HOURS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(24 * 30)
+    .default(24 * 7),
   /** Liga o processador de webhooks em segundo plano neste processo. */
   WEBHOOK_PROCESSOR_ENABLED: z
     .enum(['true', 'false'])

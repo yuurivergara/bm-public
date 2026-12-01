@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { MetaClient } from './client';
 import { MetaApiError, MetaNetworkError } from './errors';
 import { GraphHttp } from './http';
 
@@ -137,5 +138,37 @@ describe('GraphHttp', () => {
     const f = fakeFetch(() => json(200, {}, { 'x-fb-trace-id': 'tr-1' }));
     const res = await http(f.fn).request(TOKEN, 'GET', '/1');
     expect(res.traceId).toBe('tr-1');
+  });
+});
+
+describe('MetaClient.exchangeCode (Embedded Signup)', () => {
+  it('troca o código em /oauth/access_token com client_id + client_secret, sem Bearer nem proof', async () => {
+    const f = fakeFetch(() => json(200, { access_token: 'EAAB-negocio', token_type: 'bearer' }));
+    const client = new MetaClient({
+      baseUrl: 'https://graph.example.test',
+      graphVersion: 'v99.0',
+      appSecret: SECRET,
+      appId: '1735',
+      fetch: f.fn,
+    });
+    const res = await client.exchangeCode('codigo-do-fb-login');
+    expect(res.access_token).toBe('EAAB-negocio');
+    const [call] = f.calls;
+    expect(call?.init.method).toBe('GET');
+    expect(call?.url.pathname).toBe('/v99.0/oauth/access_token');
+    expect(call?.url.searchParams.get('client_id')).toBe('1735');
+    expect(call?.url.searchParams.get('client_secret')).toBe(SECRET);
+    expect(call?.url.searchParams.get('code')).toBe('codigo-do-fb-login');
+    expect(call?.url.searchParams.has('appsecret_proof')).toBe(false);
+    expect(new Headers(call?.init.headers).has('authorization')).toBe(false);
+  });
+
+  it('exige META_APP_ID', async () => {
+    const client = new MetaClient({
+      baseUrl: 'https://graph.example.test',
+      graphVersion: 'v99.0',
+      appSecret: SECRET,
+    });
+    await expect(client.exchangeCode('x')).rejects.toThrow(/META_APP_ID/);
   });
 });
