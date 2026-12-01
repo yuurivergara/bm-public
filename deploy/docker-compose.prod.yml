@@ -41,6 +41,12 @@ services:
       # Desvio do webhook por WABA (docs/10 §14) quando a URL do app é de outro produto; liga o
       # MetaPoller (templates e conta não aceitam desvio e são buscados na Meta).
       - META_WEBHOOK_OVERRIDE_URL=${META_WEBHOOK_OVERRIDE_URL:-}
+      # Twilio: fornecedor dos números (deploy/set-twilio.sh). BUNDLE/ADDRESS: pacote regulatório
+      # aprovado para número brasileiro (console da Twilio → Regulatory Compliance).
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID:-}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN:-}
+      - TWILIO_BUNDLE_SID=${TWILIO_BUNDLE_SID:-}
+      - TWILIO_ADDRESS_SID=${TWILIO_ADDRESS_SID:-}
       # Arquivos de contatos enquanto são analisados (apagados depois); volume sobrevive a restart.
       - IMPORT_DIR=/data/imports
     volumes:

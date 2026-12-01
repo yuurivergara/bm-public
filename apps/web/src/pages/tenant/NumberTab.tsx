@@ -159,6 +159,15 @@ function RegistrationSteps({ tenantId, data }: { tenantId: string; data: TenantN
   const step = phone.registrationStatus ?? 'added';
   const base = `/phone-numbers/${phone.id}`;
   const canAct = can('numbers.assign');
+  // Número da Twilio: só recebe ligação, e a plataforma atende e confirma o código sozinha.
+  const auto = data.assignment?.providerKind === 'twilio';
+  const cr = data.codeRequest;
+  const listening =
+    auto &&
+    step === 'code_requested' &&
+    !!cr &&
+    ['waiting', 'listening', 'captured'].includes(cr.status) &&
+    new Date(cr.expiresAt) > new Date();
 
   return (
     <div className="space-y-5">
@@ -173,7 +182,41 @@ function RegistrationSteps({ tenantId, data }: { tenantId: string; data: TenantN
       )}
       {action.error && <ErrorAlert error={action.error} />}
 
-      {canAct && (step === 'added' || step === 'code_requested') && (
+      {listening && (
+        <Alert tone="info" title="Esperando a ligação da Meta">
+          {cr?.status === 'waiting'
+            ? 'A Meta vai ligar para o número em instantes. O painel atende, ouve o código e ativa o número sozinho.'
+            : 'Ligação atendida: ouvindo o código…'}
+        </Alert>
+      )}
+      {auto && step === 'code_requested' && cr?.status === 'failed' && (
+        <Alert tone="danger" title="Não deu para confirmar o código pela ligação">
+          {cr.error ?? 'Tente pedir o código de novo.'}
+        </Alert>
+      )}
+
+      {canAct && auto && (step === 'added' || (step === 'code_requested' && !listening)) && (
+        <div className="space-y-3">
+          <p className="text-sm text-muted">
+            Número da Twilio: a Meta liga com o código, e o painel atende e ativa o número sozinho.
+          </p>
+          <Button
+            variant={step === 'added' ? 'primary' : 'secondary'}
+            size={step === 'added' ? 'lg' : 'md'}
+            loading={action.isPending && action.variables?.path.endsWith('/request')}
+            onClick={() =>
+              action.mutate({
+                path: `${base}/verification/request`,
+                body: { method: 'VOICE', language: 'pt_BR' },
+              })
+            }
+          >
+            {step === 'added' ? 'Pedir código por ligação' : 'Pedir outra ligação'}
+          </Button>
+        </div>
+      )}
+
+      {canAct && !auto && (step === 'added' || step === 'code_requested') && (
         <div className="space-y-3">
           <p className="text-sm text-muted">
             {step === 'added'
@@ -205,7 +248,7 @@ function RegistrationSteps({ tenantId, data }: { tenantId: string; data: TenantN
         </div>
       )}
 
-      {canAct && step === 'code_requested' && (
+      {canAct && step === 'code_requested' && !listening && (
         <form
           className="space-y-3 border-t border-line pt-5"
           onSubmit={(e) => {

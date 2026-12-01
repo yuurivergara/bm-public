@@ -1651,8 +1651,13 @@ Nossa conferência extra: os IDs vêm do navegador, então o servidor roda `debu
 em `granular_scopes[whatsapp_business_management].target_ids`, exigindo os dois escopos do WhatsApp.
 
 **Limites:** 10 novas contas do WhatsApp por 7 dias móveis por padrão; 200 com verificação da empresa + App Review +
-Access Verification (`overview.md`). Números pré-verificados (`pre-filled-data.md`, `setup.preVerifiedPhone.ids`) e
-`featureType: 'only_waba_sharing'` (pular a tela do número) existem, mas não estão implementados.
+Access Verification (`overview.md`). Números pré-verificados (`pre-filled-data.md`, `setup.preVerifiedPhone.ids`) existem, mas não estão
+implementados. **Pular a tela do número não existe mais** (conferido em 01/12/2026): `featureType:
+'only_waba_sharing'` era só da v2, "keeps working until November 16, 2026", e a v4 não tem equivalente
+("no screens will be skipped"; `FINISH_ONLY_WABA` "Not sent in v4") —
+<https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/versions/> e
+`.../embedded-signup/implementation/`. Para o número ser do operador, o caminho oficial são os números
+pré-verificados ("you must deliver these codes to them, or provide pre-verified numbers instead").
 ⚠️ A "regra de 14 dias" anotada no §10 não foi encontrada nessas páginas.
 
 ## 14. Desvio da URL de webhook por WABA (override) — validado em 01/12/2026

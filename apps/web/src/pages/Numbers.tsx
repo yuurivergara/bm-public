@@ -5,6 +5,8 @@ import {
   Alert,
   Button,
   Card,
+  ChoiceCards,
+  ConfirmDialog,
   DataTable,
   EmptyState,
   ErrorAlert,
@@ -19,7 +21,12 @@ import {
 import { api, fieldErrors } from '../lib/api';
 import { formatBRL, formatDate, formatPhone } from '../lib/format';
 import { inventoryStatus } from '../lib/labels';
-import type { InventoryNumber, InventoryStatus, NumberProvider } from '../lib/types';
+import type {
+  AvailableNumber,
+  InventoryNumber,
+  InventoryStatus,
+  NumberProvider,
+} from '../lib/types';
 
 const STATUS_FILTERS: { value: '' | InventoryStatus; text: string }[] = [
   { value: '', text: 'Todos' },
@@ -40,9 +47,13 @@ function useProviders() {
 function ProviderForm({ onDone }: { onDone: () => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState('');
+  const [apiKind, setApiKind] = useState<'manual' | 'twilio'>('twilio');
   const create = useMutation({
     mutationFn: () =>
-      api.post<NumberProvider>('/number-providers', { name: name.trim(), apiKind: 'manual' }),
+      api.post<NumberProvider>('/number-providers', {
+        name: name.trim() || (apiKind === 'twilio' ? 'Twilio' : ''),
+        apiKind,
+      }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['providers'] });
       onDone();
@@ -57,15 +68,34 @@ function ProviderForm({ onDone }: { onDone: () => void }) {
         create.mutate();
       }}
     >
+      <ChoiceCards
+        name="p-kind"
+        value={apiKind}
+        onChange={setApiKind}
+        options={[
+          {
+            value: 'twilio',
+            title: 'Twilio',
+            description:
+              'Compra e cancela números pelo painel. O código da Meta chega por ligação e o painel confirma sozinho.',
+          },
+          {
+            value: 'manual',
+            title: 'Outro fornecedor',
+            description: 'Chips ou números comprados por fora. Você digita o código que chegar.',
+          },
+        ]}
+      />
       <Field
         label="Nome do fornecedor"
         htmlFor="p-name"
         error={errs.name}
-        hint="De onde vêm os chips/números virtuais. Ex.: Operadora X"
+        optional={apiKind === 'twilio'}
+        hint={apiKind === 'twilio' ? 'Padrão: Twilio' : 'Ex.: Operadora X'}
       >
         <Input
           id="p-name"
-          required
+          required={apiKind !== 'twilio'}
           minLength={2}
           maxLength={80}
           value={name}
@@ -174,10 +204,192 @@ function NumberForm({ providers, onDone }: { providers: NumberProvider[]; onDone
   );
 }
 
+const parseCost = (v: string) => Number(v.replace(',', '.') || '0');
+
+/** Busca números fixos na Twilio por DDD e compra o escolhido (gasta saldo da Twilio). */
+function BuyForm({ providers, onDone }: { providers: NumberProvider[]; onDone: () => void }) {
+  const qc = useQueryClient();
+  const [providerId, setProviderId] = useState(providers[0]?.id ?? '');
+  const [areaCode, setAreaCode] = useState('');
+  const [cost, setCost] = useState('22,00');
+  const [chosen, setChosen] = useState<AvailableNumber>();
+  const search = useMutation({
+    mutationFn: () =>
+      api
+        .get<{ data: AvailableNumber[] }>(`/number-providers/${providerId}/available`, {
+          areaCode: areaCode || undefined,
+        })
+        .then((r) => r.data),
+  });
+  const buy = useMutation({
+    mutationFn: (n: AvailableNumber) =>
+      api.post<InventoryNumber>(`/number-providers/${providerId}/purchase`, {
+        phone: n.phoneNumber,
+        monthlyCostBrl: parseCost(cost),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['inventory'] });
+      setChosen(undefined);
+      onDone();
+    },
+  });
+  return (
+    <div className="space-y-4">
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          search.mutate();
+        }}
+      >
+        {providers.length > 1 && (
+          <Field label="Conta" htmlFor="b-prov">
+            <Select id="b-prov" value={providerId} onChange={(e) => setProviderId(e.target.value)}>
+              {providers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        <Field label="DDD" htmlFor="b-ddd" optional>
+          <Input
+            id="b-ddd"
+            inputMode="numeric"
+            className="w-24"
+            placeholder="11"
+            maxLength={2}
+            value={areaCode}
+            onChange={(e) => setAreaCode(e.target.value.replace(/\D/g, '').slice(0, 2))}
+          />
+        </Field>
+        <Field label="Custo mensal (R$)" htmlFor="b-cost">
+          <Input
+            id="b-cost"
+            inputMode="decimal"
+            className="w-32"
+            value={cost}
+            onChange={(e) => setCost(e.target.value)}
+          />
+        </Field>
+        <Button type="submit" loading={search.isPending} disabled={areaCode.length === 1}>
+          Buscar números
+        </Button>
+      </form>
+      {search.error && <ErrorAlert error={search.error} />}
+      {search.data &&
+        (search.data.length === 0 ? (
+          <EmptyState
+            title="Nenhum número à venda"
+            description="Tente outro DDD ou deixe o DDD em branco."
+          />
+        ) : (
+          <ul className="max-h-80 divide-y divide-line overflow-y-auto rounded-xl border border-line">
+            {search.data.map((n) => (
+              <li
+                key={n.phoneNumber}
+                className="flex items-center justify-between gap-3 px-4 py-2.5"
+              >
+                <div>
+                  <div className="font-medium text-fg">{formatPhone(n.phoneNumber)}</div>
+                  {n.locality && <div className="text-xs text-muted">{n.locality}</div>}
+                </div>
+                <Button size="sm" variant="secondary" onClick={() => setChosen(n)}>
+                  Comprar
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ))}
+      <ConfirmDialog
+        open={!!chosen}
+        title="Comprar este número?"
+        message={
+          <>
+            O número <strong>{formatPhone(chosen?.phoneNumber)}</strong> será comprado na Twilio e
+            cobrado do saldo de lá todo mês até ser cancelado aqui no estoque.
+          </>
+        }
+        confirmText="Comprar"
+        loading={buy.isPending}
+        error={buy.error}
+        onConfirm={() => chosen && buy.mutate(chosen)}
+        onClose={() => {
+          buy.reset();
+          setChosen(undefined);
+        }}
+      />
+    </div>
+  );
+}
+
+/** Cancela um número livre; se for da Twilio, a linha é cancelada lá (sem volta). */
+function CancelDialog({
+  number,
+  twilio,
+  onClose,
+}: {
+  number?: InventoryNumber;
+  twilio: boolean;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const [reason, setReason] = useState('');
+  const cancel = useMutation({
+    mutationFn: () =>
+      api.post<InventoryNumber>(`/number-inventory/${number?.id}/cancel`, {
+        reason: reason.trim(),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['inventory'] });
+      setReason('');
+      onClose();
+    },
+  });
+  return (
+    <ConfirmDialog
+      open={!!number}
+      danger
+      title="Cancelar este número?"
+      message={
+        <div className="space-y-3">
+          <p>
+            {formatPhone(number?.phoneE164)} sai do estoque.
+            {twilio &&
+              ' A linha também é cancelada na Twilio e pode ser vendida para outra pessoa: não dá para desfazer.'}
+          </p>
+          <Field label="Motivo" htmlFor="c-reason">
+            <Input
+              id="c-reason"
+              minLength={3}
+              maxLength={300}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </Field>
+        </div>
+      }
+      confirmText="Cancelar número"
+      loading={cancel.isPending}
+      error={cancel.error}
+      onConfirm={() => reason.trim().length >= 3 && cancel.mutate()}
+      onClose={() => {
+        cancel.reset();
+        onClose();
+      }}
+    />
+  );
+}
+
 export function NumbersPage() {
   const [status, setStatus] = useState<'' | InventoryStatus>('');
-  const [modal, setModal] = useState<'number' | 'provider'>();
+  const [modal, setModal] = useState<'number' | 'provider' | 'buy'>();
+  const [cancelling, setCancelling] = useState<InventoryNumber>();
   const providers = useProviders();
+  const twilioProviders = (providers.data ?? []).filter((p) => p.apiKind === 'twilio');
+  const isTwilio = (n?: InventoryNumber) =>
+    !!n && twilioProviders.some((p) => p.id === n.providerId);
   const inventory = useQuery({
     queryKey: ['inventory', status],
     queryFn: () =>
@@ -197,9 +409,16 @@ export function NumbersPage() {
             <Button variant="secondary" onClick={() => setModal('provider')}>
               Novo fornecedor
             </Button>
-            <Button onClick={() => setModal('number')} disabled={!providers.data?.length}>
+            <Button
+              variant={twilioProviders.length ? 'secondary' : 'primary'}
+              onClick={() => setModal('number')}
+              disabled={!providers.data?.length}
+            >
               <IconPlus className="size-4" /> Adicionar número
             </Button>
+            {twilioProviders.length > 0 && (
+              <Button onClick={() => setModal('buy')}>Comprar na Twilio</Button>
+            )}
           </>
         }
       />
@@ -262,6 +481,16 @@ export function NumbersPage() {
                 render: (n) => n.notes ?? '—',
                 hideOnCard: true,
               },
+              {
+                key: 'actions',
+                header: '',
+                render: (n) =>
+                  n.status === 'available' || n.status === 'quarantine' ? (
+                    <Button size="sm" variant="ghost" onClick={() => setCancelling(n)}>
+                      Cancelar
+                    </Button>
+                  ) : null,
+              },
             ]}
           />
         )}
@@ -288,6 +517,18 @@ export function NumbersPage() {
       >
         <ProviderForm onDone={() => setModal(undefined)} />
       </Modal>
+      <Modal
+        open={modal === 'buy'}
+        onClose={() => setModal(undefined)}
+        title="Comprar número na Twilio"
+      >
+        <BuyForm providers={twilioProviders} onDone={() => setModal(undefined)} />
+      </Modal>
+      <CancelDialog
+        number={cancelling}
+        twilio={isTwilio(cancelling)}
+        onClose={() => setCancelling(undefined)}
+      />
       <Modal
         open={modal === 'number'}
         onClose={() => setModal(undefined)}

@@ -115,6 +115,28 @@ const schema = z.object({
   DEFAULT_MESSAGING_LIMIT: z.coerce.number().int().positive().default(250),
   /** Quarentena de número liberado antes do reuso (FR-NUM-05). */
   NUMBER_QUARANTINE_DAYS: z.coerce.number().int().min(0).max(3650).default(90),
+
+  // --- Twilio: fornecedor dos números de envio (deploy/set-twilio.sh) ---
+  TWILIO_ACCOUNT_SID: z
+    .string()
+    .regex(/^AC[0-9a-f]{32}$/, 'Account SID começa com AC')
+    .optional(),
+  /** Autentica a API e assina os webhooks de voz (X-Twilio-Signature). */
+  TWILIO_AUTH_TOKEN: z.string().min(16).optional(),
+  /** URL base da API REST; em testes aponta para o simulador. */
+  TWILIO_API_BASE_URL: z.string().url().default('https://api.twilio.com'),
+  /** Pacote regulatório aprovado (BU…), exigido pela Twilio para número brasileiro. */
+  TWILIO_BUNDLE_SID: z
+    .string()
+    .regex(/^BU[0-9a-f]{32}$/)
+    .optional(),
+  /** Endereço cadastrado na Twilio (AD…), quando o número exige. */
+  TWILIO_ADDRESS_SID: z
+    .string()
+    .regex(/^AD[0-9a-f]{32}$/)
+    .optional(),
+  /** Tempo que a plataforma espera a ligação da Meta depois de pedir o código por voz. */
+  NUMBER_CODE_CALL_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
   /**
    * Build do painel web (apps/web/dist). A API serve o SPA na mesma origem (o cookie de sessão é
    * SameSite=strict). Se a pasta não tiver index.html, o painel simplesmente não é servido.
@@ -159,6 +181,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   if (cfg.META_WEBHOOK_OVERRIDE_URL && !cfg.META_WEBHOOK_VERIFY_TOKEN) {
     throw new Error('META_WEBHOOK_OVERRIDE_URL exige META_WEBHOOK_VERIFY_TOKEN');
+  }
+  if (Boolean(cfg.TWILIO_ACCOUNT_SID) !== Boolean(cfg.TWILIO_AUTH_TOKEN)) {
+    throw new Error('TWILIO_ACCOUNT_SID e TWILIO_AUTH_TOKEN vão juntos');
   }
   return cfg;
 }
