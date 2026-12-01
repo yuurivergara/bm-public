@@ -25,7 +25,7 @@ interface TokenInfo {
   assets: Set<string>;
   scopes: string[];
   appId: string;
-  type: 'SYSTEM_USER' | 'USER' | 'APP';
+  type: 'SYSTEM_USER' | 'USER' | 'APP' | 'BUSINESS_INTEGRATION';
   valid: boolean;
 }
 
@@ -108,10 +108,13 @@ export class MetaSimState {
   readonly verificationCodes = new Map<string, string>();
   /** Tentativas de register/deregister por número (limite: 10 em 72 h, §10.4). */
   readonly registrationAttempts = new Map<string, number[]>();
+  /** Embedded Signup: código do FB.login (uso único) → token de negócio que ele vira. */
+  readonly signupCodes = new Map<string, string>();
   /** Mensagens aceitas em POST /{phone}/messages, por wamid. */
   readonly messages = new Map<string, SimMessage>();
 
   reset() {
+    this.signupCodes.clear();
     this.verificationCodes.clear();
     this.registrationAttempts.clear();
     this.messages.clear();
@@ -196,7 +199,12 @@ export function createMetaSim(opts: MetaSimOptions) {
     const header = req.headers.authorization ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : undefined;
     const q = req.query as Record<string, string | undefined>;
-    const info = token ? state.tokens.get(token) : undefined;
+    // Token de app (`app_id|app_secret`): só serve para /debug_token e não alcança ativos.
+    const appToken: TokenInfo | undefined =
+      token === `${appId}|${opts.appSecret}`
+        ? { assets: new Set(), scopes: [], appId, type: 'APP', valid: true }
+        : undefined;
+    const info = token ? (appToken ?? state.tokens.get(token)) : undefined;
     if (!token || !info?.valid) {
       graphError(reply, 401, {
         message: 'Invalid OAuth access token - Cannot parse access token',
@@ -224,7 +232,7 @@ export function createMetaSim(opts: MetaSimOptions) {
     state.requests.push({
       method: req.method,
       path: rel,
-      query: { ...(req.query as object), appsecret_proof: undefined },
+      query: { ...(req.query as object), appsecret_proof: undefined, client_secret: undefined },
       body: req.body,
       at: new Date().toISOString(),
     });
@@ -233,6 +241,27 @@ export function createMetaSim(opts: MetaSimOptions) {
   });
 
   // ---------------------------------------------------------------- Graph API
+  /** Embedded Signup: troca do código (docs/10 §13). Sem Bearer; client_id + client_secret na query. */
+  app.get(`/${v}/oauth/access_token`, async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    if (q.client_id !== appId || q.client_secret !== opts.appSecret) {
+      return graphError(reply, 400, {
+        message: 'Error validating client secret.',
+        code: 1,
+      });
+    }
+    const token = q.code ? state.signupCodes.get(q.code) : undefined;
+    if (!token) {
+      return graphError(reply, 400, {
+        message: 'This authorization code has been used.',
+        code: 100,
+        error_subcode: 36009,
+      });
+    }
+    state.signupCodes.delete(q.code as string);
+    return { access_token: token, token_type: 'bearer' };
+  });
+
   app.get(`/${v}/debug_token`, async (req, reply) => {
     if (!auth(req, reply)) return reply;
     const input = (req.query as Record<string, string>).input_token;
@@ -244,7 +273,15 @@ export function createMetaSim(opts: MetaSimOptions) {
             type: info.type,
             is_valid: info.valid,
             scopes: info.scopes,
-            granular_scopes: info.scopes.map((scope) => ({ scope, target_ids: [...info.assets] })),
+            // Como na Meta: escopos do WhatsApp apontam para WABAs; business_management, para portfolios.
+            granular_scopes: info.scopes.map((scope) => ({
+              scope,
+              target_ids: [...info.assets].filter(
+                (id) =>
+                  state.objects.get(id)?.kind ===
+                  (scope.startsWith('whatsapp_') ? 'waba' : 'business'),
+              ),
+            })),
             expires_at: 0,
           }
         : { is_valid: false },
@@ -675,6 +712,19 @@ export function createMetaSim(opts: MetaSimOptions) {
   app.post<{ Body: FixtureInput }>('/_sim/fixtures', async (req) =>
     state.addFixture(req.body, appId),
   );
+
+  /**
+   * Simula um Embedded Signup concluído: cria os ativos do cliente (número já verificado no fluxo,
+   * ainda não registrado) e devolve o código que o FB.login entregaria à página.
+   */
+  app.post<{ Body: FixtureInput }>('/_sim/embedded-signup', async (req) => {
+    const { token } = state.addFixture(req.body, appId);
+    const info = state.tokens.get(token);
+    if (info) info.type = 'BUSINESS_INTEGRATION';
+    const code = `SIMCODE${randomUUID().replace(/-/g, '')}`;
+    state.signupCodes.set(code, token);
+    return { code, token };
+  });
 
   app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>(
     '/_sim/objects/:id',

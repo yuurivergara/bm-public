@@ -29,9 +29,11 @@
 ### 1.3 Provisioning
 | Método | Rota | Descrição | Perm. |
 |---|---|---|---|
-| POST | `/tenants/:id/onboarding-links` | Gera link de uso único para Embedded Signup | Op |
-| GET | `/tenants/:id/onboarding-runs` | Histórico de onboarding e passos | V |
-| POST | `/tenants/:id/onboarding-runs/:runId/retry` | Re-executa passos com falha | Op |
+| POST | `/tenants/:id/onboarding-links` | ✅ Gera link de uso único para Embedded Signup (`{ id, url, expiresAt }`; o token só aparece aqui, o banco guarda o sha256). Validade `ONBOARDING_LINK_TTL_HOURS` (padrão 7 dias). 409 `embedded_signup_not_configured` sem `META_APP_ID`/`META_APP_SECRET`/`META_ES_CONFIG_ID` | Op |
+| GET | `/tenants/:id/onboarding-links` | ✅ `{ enabled, links[] }` (status `pending`/`completed`/`revoked`/`expired`, sem token) | V |
+| POST | `/tenants/:id/onboarding-links/:linkId/revoke` | ✅ Cancela link pendente | Op |
+| GET | `/tenants/:id/onboarding-runs` | Histórico de onboarding e passos (hoje: eventos `onboarding.*` na auditoria) | V |
+| POST | `/tenants/:id/onboarding-runs/:runId/retry` | Re-executa passos com falha (hoje: registro do número pela aba Número) | Op |
 | POST | `/tenants/:id/assets/partner-share` | Cadastra ativos compartilhados por parceria (IDs) e valida acesso. Opcional `appId` + `appSecret` (32 hex): **app próprio do cliente** (ponte até o Tech Provider) — o secret assina as chamadas (`appsecret_proof`) e valida os webhooks desse app | Op |
 | POST | `/tenants/:id/assets/sync` | Força sincronização | Op |
 | GET | `/onboarding/migration` | Painel da migração dos clientes atuais | V |
@@ -39,9 +41,12 @@
 ### 1.4 Página pública de conexão (sem login; protegida por token de uso único)
 | Método | Rota | Descrição |
 |---|---|---|
-| GET | `/connect/:token` | Página com botão Embedded Signup (FB JS SDK) |
-| POST | `/api/v1/connect/:token/complete` | Recebe `code` + IDs retornados pelo fluxo; enfileira onboarding |
-| POST | `/api/v1/connect/:token/event` | Registra abandono/erro do fluxo (diagnóstico) |
+| GET | `/connect/:token` | ✅ Página do SPA com o botão Embedded Signup (FB JS SDK) |
+| GET | `/api/v1/connect/:token` | ✅ `{ tenantName, appId, configId, graphVersion }`; 410 `link_invalid` (genérico) se o link não existe, expirou, foi usado ou cancelado |
+| POST | `/api/v1/connect/:token/complete` | ✅ `{ code, businessId?, wabaId?, phoneNumberId? }` → troca o código, confere o token (`debug_token`: escopos + WABA em `granular_scopes`), cadastra ativos (`assets.connect`, conexão `business_integration`), assina webhooks e registra o número (PIN). Síncrono (o código vale 5 min). O link só é consumido se der certo |
+| POST | `/api/v1/connect/:token/events` | ✅ `{ event: CANCEL\|ERROR, currentStep?, errorCode?, errorMessage?, sessionId? }` → auditoria |
+
+Rotas públicas com limite de 30 req/min por IP.
 
 ### 1.5 Ativos (Account Manager)
 | Método | Rota | Descrição | Perm. |

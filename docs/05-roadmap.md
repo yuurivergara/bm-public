@@ -207,3 +207,21 @@ gantt
 | Telas | ✅ | Login (senha → QR/TOTP), Clientes (lista/busca/cadastro), cliente com abas (visão geral com próximos passos, conexão WhatsApp por token, número do estoque com registro passo a passo, modelos com prévia e validação, contatos + assistente de importação, opt-out, disparos), Disparos (todos os clientes), Novo disparo (assistente de 6 passos), acompanhamento do disparo (atualiza a cada 3 s), Números e Usuários (dono) |
 | Disparos | ✅ | Ligados às rotas do S5 (`/campaigns`, `/capacity`, `/recipients`) |
 | Testes | ✅ | 31 unitários no painel (erros da API, máscara de telefone, validação de modelo, mapeamento de colunas, progresso) + 4 e2e da API servindo o SPA |
+
+### S7 — Embedded Signup (Tech Provider) 🟡 (código pronto e testado com simulador; falta a configuração na Meta)
+
+App Review do app **Vendra** aprovado em 01/12/2026 (acesso avançado às duas permissões do WhatsApp). Referência
+oficial em docs/10 §13.
+
+| Item | Status | Observações |
+|---|---|---|
+| Migration 0007 | ✅ | `onboarding_links` (hash sha256 do token, status, validade). Sem RLS de propósito (a página pública acha o cliente pelo token); exceção em `RLS_EXEMPT` |
+| Links de uso único | ✅ | `POST/GET /tenants/:id/onboarding-links`, revogar; validade `ONBOARDING_LINK_TTL_HOURS` (7 dias) |
+| Página `/connect/:token` | ✅ | SPA público (fora da sessão): FB JS SDK, `FB.login` com `config_id`, evento de sessão (FINISH/CANCEL/ERROR, formatos v4 e v5) |
+| Conclusão | ✅ | Troca do código → token de negócio, `debug_token` (escopos + WABA alcançada), `assets.connect` (conexão `business_integration`), `subscribed_apps`, `register` com PIN cifrado; link só consumido se der certo; tudo auditado (`onboarding.*`) |
+| Painel | ✅ | Aba Conexão: "Conectar pelo Facebook (recomendado)" com gerar/copiar/cancelar link e acompanhamento; token manual vira alternativa |
+| meta-sim | ✅ | `GET /oauth/access_token`, `POST /_sim/embedded-signup`, token de app no `debug_token`, `granular_scopes` por tipo de ativo |
+| Config na Meta | ⏳ | Publicar o app, domínio do painel no FBL4B, criar a configuração (→ `META_ES_CONFIG_ID`), webhook do app |
+| Números pré-verificados, coexistência (v5), painel de migração, onboarding em fila | ⏳ | Próximas etapas |
+
+**Testes atuais:** 220 (28 shared, 11 banco/RLS/FKs, 28 meta-client, 12 meta-sim, 110 API, 31 painel).

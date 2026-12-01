@@ -92,6 +92,40 @@ export interface Connection {
   createdAt: string;
 }
 
+// ------------------------------------------------------------------ conexão pelo Facebook (S7)
+
+export type OnboardingLinkStatus = 'pending' | 'completed' | 'revoked' | 'expired';
+
+export interface OnboardingLink {
+  id: string;
+  status: OnboardingLinkStatus;
+  expiresAt: string;
+  completedAt: string | null;
+  createdAt: string;
+  /** só na criação: o token não fica guardado */
+  url?: string;
+}
+
+export interface OnboardingLinks {
+  /** false = app da Meta / configuração do Embedded Signup ainda não definidos no servidor */
+  enabled: boolean;
+  links: OnboardingLink[];
+}
+
+/** GET /connect/:token (página pública) */
+export interface ConnectInfo {
+  tenantName: string;
+  appId: string;
+  configId: string;
+  graphVersion: string;
+}
+
+export interface ConnectResult {
+  status: 'connected';
+  tenantName: string;
+  number: { registered: boolean; phoneId?: string; error?: string };
+}
+
 export interface Assets {
   connections: Connection[];
   portfolios: Portfolio[];

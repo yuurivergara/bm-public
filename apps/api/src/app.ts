@@ -29,6 +29,8 @@ import { CoreModule } from './core/core.module';
 import { HealthController } from './health/health.controller';
 import { NumbersController } from './numbers/numbers.controller';
 import { NumbersService } from './numbers/numbers.service';
+import { ConnectController, OnboardingLinksController } from './onboarding/onboarding.controller';
+import { OnboardingService } from './onboarding/onboarding.service';
 import { TEMPLATE_WEBHOOK_HANDLERS } from './templates/template-handlers';
 import { TemplatesController } from './templates/templates.controller';
 import { TemplatesService } from './templates/templates.service';
@@ -75,6 +77,8 @@ class AppModule {
         ContactsController,
         CampaignsController,
         MetaWebhooksController,
+        OnboardingLinksController,
+        ConnectController,
       ],
       providers: [
         SessionService,
@@ -91,6 +95,7 @@ class AppModule {
         ContactsService,
         CampaignsService,
         CampaignEngine,
+        OnboardingService,
         ...ASSET_WEBHOOK_HANDLERS,
         ...TEMPLATE_WEBHOOK_HANDLERS,
         ...MESSAGE_WEBHOOK_HANDLERS,

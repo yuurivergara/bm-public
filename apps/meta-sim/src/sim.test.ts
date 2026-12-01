@@ -152,3 +152,44 @@ describe('meta-sim — webhooks', () => {
     }
   });
 });
+
+describe('Embedded Signup (troca do código)', () => {
+  async function signup() {
+    const res = await sim.app.inject({
+      method: 'POST',
+      url: '/_sim/embedded-signup',
+      payload: {
+        business: { id: 'BIZ9', name: 'Cliente ES' },
+        wabas: [
+          { id: 'WABA9', phone_numbers: [{ id: 'PN9', code_verification_status: 'VERIFIED' }] },
+        ],
+      },
+    });
+    return res.json() as { code: string; token: string };
+  }
+
+  it('troca o código pelo token uma única vez', async () => {
+    const { code, token: esToken } = await signup();
+    const res = await http().request<{ access_token: string }>(null, 'GET', '/oauth/access_token', {
+      query: { client_id: sim.appId, client_secret: SECRET, code },
+    });
+    expect(res.data.access_token).toBe(esToken);
+    await expect(
+      http().request(null, 'GET', '/oauth/access_token', {
+        query: { client_id: sim.appId, client_secret: SECRET, code },
+      }),
+    ).rejects.toBeInstanceOf(MetaApiError);
+    // o token alcança a WABA do cliente
+    const waba = await http().request<{ id: string }>(esToken, 'GET', '/WABA9');
+    expect(waba.data.id).toBe('WABA9');
+  });
+
+  it('recusa client_secret errado', async () => {
+    const { code } = await signup();
+    await expect(
+      http().request(null, 'GET', '/oauth/access_token', {
+        query: { client_id: sim.appId, client_secret: 'errado', code },
+      }),
+    ).rejects.toMatchObject({ code: 1 });
+  });
+});

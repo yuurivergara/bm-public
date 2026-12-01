@@ -35,7 +35,8 @@ export interface ConnectInput {
   businessId: string;
   wabaId: string;
   accessToken: string;
-  method: 'partner_share' | 'manual';
+  /** embedded_signup: token de negócio do cliente gerado pelo fluxo do Tech Provider (S7). */
+  method: 'partner_share' | 'manual' | 'embedded_signup';
   subscribeWebhooks: boolean;
   appId?: string;
   appSecret?: string;
@@ -186,15 +187,24 @@ export class AssetsService {
         appSecretEnc,
         appSecretKeyId: appSecretEnc ? this.keys.keyId : null,
       };
+      const kind =
+        input.method === 'embedded_signup'
+          ? ('business_integration' as const)
+          : ('system_user' as const);
       if (connectionId) {
         await tx
           .update(metaConnections)
-          .set(connValues)
+          .set({ ...connValues, kind, method: input.method })
           .where(eq(metaConnections.id, connectionId));
       } else {
         const [conn] = await tx
           .insert(metaConnections)
-          .values({ tenantId, kind: 'system_user', method: input.method, ...connValues })
+          .values({
+            tenantId,
+            kind,
+            method: input.method,
+            ...connValues,
+          })
           .returning({ id: metaConnections.id });
         connectionId = conn?.id ?? null;
       }

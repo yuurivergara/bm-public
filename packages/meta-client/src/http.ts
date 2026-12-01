@@ -46,8 +46,12 @@ export class GraphHttp {
     return this.opts.graphVersion;
   }
 
+  /**
+   * `accessToken` null = chamada sem token de usuário (ex.: troca do código do Embedded Signup em
+   * /oauth/access_token, que se autentica com client_id + client_secret na query).
+   */
   async request<T = unknown>(
-    accessToken: string,
+    accessToken: string | null,
     method: HttpMethod,
     path: string,
     init: {
@@ -61,12 +65,14 @@ export class GraphHttp {
     for (const [k, v] of Object.entries(init.query ?? {})) {
       if (v !== undefined) url.searchParams.set(k, String(v));
     }
-    url.searchParams.set(
-      'appsecret_proof',
-      appSecretProof(accessToken, init.appSecret ?? this.opts.appSecret),
-    );
-
-    const headers: Record<string, string> = { authorization: `Bearer ${accessToken}` };
+    const headers: Record<string, string> = {};
+    if (accessToken !== null) {
+      url.searchParams.set(
+        'appsecret_proof',
+        appSecretProof(accessToken, init.appSecret ?? this.opts.appSecret),
+      );
+      headers.authorization = `Bearer ${accessToken}`;
+    }
     let body: string | undefined;
     if (init.body !== undefined) {
       headers['content-type'] = 'application/json';

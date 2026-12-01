@@ -152,6 +152,12 @@ export function displayToE164(display: string | undefined): string | null {
   return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null;
 }
 
+/** Resposta da troca do código do Embedded Signup (docs/10 §13). */
+export interface MetaCodeExchange {
+  access_token: string;
+  token_type?: string;
+}
+
 export class MetaClient {
   readonly http: GraphHttp;
 
@@ -171,6 +177,20 @@ export class MetaClient {
    */
   withToken(accessToken: string, appSecret?: string): MetaAssetsApi {
     return new MetaAssetsApi(this.http, accessToken, appSecret);
+  }
+
+  /**
+   * Embedded Signup: troca o código devolvido pelo FB.login (vale 5 min) pelo token de negócio do
+   * cliente (business integration system user token). `GET /oauth/access_token?client_id&client_secret&code`,
+   * sem redirect_uri (docs/10 §13). O client_secret vai na query, como a doc manda; a URL nunca é logada.
+   */
+  async exchangeCode(code: string): Promise<MetaCodeExchange> {
+    if (!this.appId) throw new Error('META_APP_ID não configurado');
+    const res = await this.http.request<MetaCodeExchange>(null, 'GET', '/oauth/access_token', {
+      query: { client_id: this.appId, client_secret: this.appSecret, code },
+    });
+    if (!res.data?.access_token) throw new Error('Resposta da Meta sem access_token');
+    return res.data;
   }
 
   /**

@@ -647,6 +647,22 @@ export const capacityUsage = pgTable(
   (t) => [primaryKey({ columns: [t.portfolioId, t.phoneHash] })],
 );
 
+// ----------------------------------------------------------- S7 Embedded Signup (0007)
+/** Link de conexão de uso único (sem RLS: ver a migration 0007). */
+export const onboardingLinks = pgTable('onboarding_links', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  tokenHash: bytea('token_hash').notNull().unique(),
+  status: text('status').$type<'pending' | 'completed' | 'revoked'>().notNull().default('pending'),
+  expiresAt: ts('expires_at').notNull(),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  completedAt: ts('completed_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
 export const schema = {
   users,
   userSessions,
@@ -677,4 +693,5 @@ export const schema = {
   campaignDispatch,
   campaignRecipients,
   capacityUsage,
+  onboardingLinks,
 };
