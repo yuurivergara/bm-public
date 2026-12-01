@@ -11,8 +11,10 @@
 set -euo pipefail
 HOST="${VPS_HOST:-bms-vps}"
 DIR=/opt/bm-platform
+INSTANCE=staging
 if [[ "${1:-}" == "--prod" ]]; then
   DIR=/opt/bm-prod
+  INSTANCE=prod
   shift
 fi
 
@@ -34,4 +36,7 @@ printf 'TWILIO_ACCOUNT_SID=%s\nTWILIO_AUTH_TOKEN=%s\n' "$SID" "$TOKEN" | ssh "$H
     k=\"\${line%%=*}\"; sed -i \"/^\$k=/d\" \"\$ENV\"; printf \"%s\n\" \"\$line\" >> \"\$ENV\"
   done
   chmod 600 \"\$ENV\"; echo \"gravado: \$(grep -c ^TWILIO_ \"\$ENV\") variáveis TWILIO_\"'"
-echo "Pronto. A API passa a usar a Twilio quando a versão com a integração for implantada."
+echo "== reiniciando a API com as credenciais novas"
+TAG="$(ssh "$HOST" "grep -m1 '^IMAGE_TAG=' $DIR/.env | cut -d= -f2")"
+ssh "$HOST" "BM_INSTANCE=$INSTANCE /usr/local/sbin/bm-deploy 'deploy $TAG' </dev/null"
+echo "Pronto: o Estoque do painel já mostra a opção de fornecedor Twilio."
