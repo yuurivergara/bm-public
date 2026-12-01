@@ -11,6 +11,7 @@ import { APP_FILTER, APP_GUARD, NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { AssetsController } from './assets/assets.controller';
 import { AssetsService } from './assets/assets.service';
+import { MetaPoller } from './assets/meta-poller.service';
 import { AuthController, authRateLimitSettings } from './auth/auth.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { AuthService } from './auth/auth.service';
@@ -96,6 +97,7 @@ class AppModule {
         CampaignsService,
         CampaignEngine,
         OnboardingService,
+        MetaPoller,
         ...ASSET_WEBHOOK_HANDLERS,
         ...TEMPLATE_WEBHOOK_HANDLERS,
         ...MESSAGE_WEBHOOK_HANDLERS,

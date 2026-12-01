@@ -270,12 +270,27 @@ export class MetaAssetsApi {
     return out;
   }
 
-  /** Inscreve o app nos webhooks da WABA. */
-  async subscribeApp(wabaId: string): Promise<boolean> {
+  /**
+   * Inscreve o app nos webhooks da WABA. Com `override`, os campos que aceitam desvio (messages e
+   * afins) vão para `callbackUri` em vez da URL do app; sem ele, um desvio existente é removido.
+   * docs/10-meta-referencia.md §14.
+   */
+  async subscribeApp(
+    wabaId: string,
+    override?: { callbackUri: string; verifyToken: string },
+  ): Promise<boolean> {
     const res = await this.http.request<{ success?: boolean }>(
       this.token,
       'POST',
       `/${encodeURIComponent(wabaId)}/subscribed_apps`,
+      override
+        ? {
+            body: {
+              override_callback_uri: override.callbackUri,
+              verify_token: override.verifyToken,
+            },
+          }
+        : undefined,
     );
     return res.data.success === true;
   }

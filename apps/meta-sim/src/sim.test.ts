@@ -62,6 +62,27 @@ describe('meta-sim — Graph API', () => {
     expect(res.data.data).toHaveLength(1);
   });
 
+  it('desvio da URL de webhook por WABA: grava, lista e remove sem corpo', async () => {
+    await http().request(token, 'POST', '/WABA1/subscribed_apps', {
+      body: { override_callback_uri: 'https://painel.test/webhooks/meta', verify_token: 'tok' },
+    });
+    type Sub = { data: { override_callback_uri?: string }[] };
+    const set = await http().request<Sub>(token, 'GET', '/WABA1/subscribed_apps');
+    expect(set.data.data[0]?.override_callback_uri).toBe('https://painel.test/webhooks/meta');
+    expect(JSON.stringify(sim.state.requests)).not.toContain('"tok"');
+
+    const bad = (await http()
+      .request(token, 'POST', '/WABA1/subscribed_apps', {
+        body: { override_callback_uri: 'http://inseguro.test', verify_token: 'tok' },
+      })
+      .catch((e) => e)) as MetaApiError;
+    expect(bad.code).toBe(100);
+
+    await http().request(token, 'POST', '/WABA1/subscribed_apps');
+    const cleared = await http().request<Sub>(token, 'GET', '/WABA1/subscribed_apps');
+    expect(cleared.data.data[0]?.override_callback_uri).toBeUndefined();
+  });
+
   it('exige appsecret_proof válido (code 100) e token válido (code 190)', async () => {
     const e1 = (await http('outro')
       .request(token, 'GET', '/WABA1')
