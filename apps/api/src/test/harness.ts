@@ -72,6 +72,7 @@ export async function createHarness(
     WEBHOOK_PROCESSOR_ENABLED: 'false',
     IMPORT_PROCESSOR_ENABLED: 'false',
     CAMPAIGN_ENGINE_ENABLED: 'false',
+    META_POLLER_ENABLED: 'false',
     ...opts.env,
   });
   const app = await createApp(config, {

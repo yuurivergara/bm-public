@@ -52,6 +52,27 @@ const schema = z.object({
   META_ES_CONFIG_ID: z.string().regex(/^\d+$/).optional(),
   /** URL pública do painel usada nos links de conexão (ex.: https://painel.exemplo.com). */
   PUBLIC_BASE_URL: z.string().url().optional(),
+  /**
+   * Desvio da URL de webhook por WABA (docs/10 §14). Quando o app da plataforma é compartilhado
+   * com outro produto (a URL do app é dele), as WABAs conectadas pelo app da plataforma pedem à
+   * Meta que `messages` venha para esta URL (ex.: https://painel.exemplo.com/webhooks/meta).
+   * Templates e conta não aceitam desvio: o META_POLLER busca esses dados na Meta.
+   */
+  META_WEBHOOK_OVERRIDE_URL: z
+    .string()
+    .url()
+    .refine((u) => u.startsWith('https://') && u.length <= 200, 'https e no máximo 200 caracteres')
+    .optional(),
+  /** Consulta periódica de templates e ativos (padrão: ligada quando há desvio de webhook). */
+  META_POLLER_ENABLED: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
+  META_POLLER_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(5 * 60_000),
   /** Validade do link de conexão de uso único (FR-PROV-01). */
   ONBOARDING_LINK_TTL_HOURS: z.coerce
     .number()
@@ -135,6 +156,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     (!cfg.META_APP_SECRET || !cfg.META_WEBHOOK_VERIFY_TOKEN)
   ) {
     throw new Error('META_APP_SECRET e META_WEBHOOK_VERIFY_TOKEN são obrigatórios em staging/prod');
+  }
+  if (cfg.META_WEBHOOK_OVERRIDE_URL && !cfg.META_WEBHOOK_VERIFY_TOKEN) {
+    throw new Error('META_WEBHOOK_OVERRIDE_URL exige META_WEBHOOK_VERIFY_TOKEN');
   }
   return cfg;
 }

@@ -38,6 +38,9 @@ services:
       # pública usada nos links de conexão. Sem META_ES_CONFIG_ID os links ficam desligados.
       - META_ES_CONFIG_ID=${META_ES_CONFIG_ID:-}
       - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
+      # Desvio do webhook por WABA (docs/10 §14) quando a URL do app é de outro produto; liga o
+      # MetaPoller (templates e conta não aceitam desvio e são buscados na Meta).
+      - META_WEBHOOK_OVERRIDE_URL=${META_WEBHOOK_OVERRIDE_URL:-}
       # Arquivos de contatos enquanto são analisados (apagados depois); volume sobrevive a restart.
       - IMPORT_DIR=/data/imports
     volumes:

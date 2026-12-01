@@ -1654,3 +1654,34 @@ em `granular_scopes[whatsapp_business_management].target_ids`, exigindo os dois 
 Access Verification (`overview.md`). Números pré-verificados (`pre-filled-data.md`, `setup.preVerifiedPhone.ids`) e
 `featureType: 'only_waba_sharing'` (pular a tela do número) existem, mas não estão implementados.
 ⚠️ A "regra de 14 dias" anotada no §10 não foi encontrada nessas páginas.
+
+## 14. Desvio da URL de webhook por WABA (override) — validado em 01/12/2026
+
+Fonte: <https://developers.facebook.com/docs/whatsapp/embedded-signup/webhooks/override> e
+<https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/whatsapp-business-account/subscribed-apps-api>.
+
+**Por que usamos:** o app da plataforma (Vendra, Tech Provider) também serve outro produto, e a URL de
+webhook do app aponta para ele. Cada app tem uma só URL; o desvio manda os webhooks de uma WABA para
+outra URL sem mexer na do app.
+
+- **Definir:** `POST /{WABA_ID}/subscribed_apps`, JSON `{"override_callback_uri": "<https, máx. 200>",
+  "verify_token": "<token>"}` → `{"success": true}`. Exige o app já inscrito na WABA (a mesma chamada
+  inscreve).
+- **Ler:** `GET /{WABA_ID}/subscribed_apps` → `data[].override_callback_uri`.
+- **Remover:** `POST /{WABA_ID}/subscribed_apps` **sem corpo** (não usar `DELETE`, que desinscreve o app).
+- **Por número:** `POST /{PHONE_NUMBER_ID}` com `{"webhook_configuration": {"override_callback_uri",
+  "verify_token"}}`; remover com `override_callback_uri: ""`. Precedência: número → WABA → app.
+- **Campos desviados:** `messages`, `message_echoes`, `calls`, `consumer_profile`, `messaging_handovers`,
+  `standby`, `group_*`, `smb_message_echoes`, `smb_app_state_sync`, `history`, `account_settings_update`.
+  **Não desviam** (vão sempre para a URL do app): templates (`message_template_status_update`,
+  `message_template_quality_update`, `message_template_components_update`, `template_category_update`)
+  e conta (`account_update`, `account_review_update`, `account_alerts`). `user_preferences` não aparece
+  na lista.
+- ⚠️ **a validar** (a documentação não diz): se a Meta manda o GET de verificação (`hub.challenge`) à URL
+  desviada — o nosso `/webhooks/meta` responde de qualquer forma com `META_WEBHOOK_VERIFY_TOKEN`; e se a
+  assinatura `X-Hub-Signature-256` continua com o App Secret do app (esperado, a inscrição é do app).
+
+**Na plataforma:** `META_WEBHOOK_OVERRIDE_URL` ligada → conexões pelo app da plataforma (sem app próprio)
+pedem o desvio em `assets.connect`/Embedded Signup; o `MetaPoller` (a cada `META_POLLER_INTERVAL_MS`,
+padrão 5 min) sincroniza templates em análise e, a cada 6 h, templates + ativos (qualidade, limites,
+token vencido). Cliente com app próprio fica fora: o webhook do app dele já aponta para nós.

@@ -26,6 +26,7 @@ import { decryptSecret, encryptSecret, type KeyProvider } from '@bm/shared';
 import { HttpStatus, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { AppError } from '../common/http';
 import type { RequestContext } from '../common/request-context';
+import { APP_CONFIG, type AppConfig } from '../config/config';
 import { AuditService } from '../core/audit.service';
 import { DB, KEY_PROVIDER, META_CLIENT } from '../core/tokens';
 
@@ -127,7 +128,19 @@ export class AssetsService {
     @Inject(KEY_PROVIDER) private readonly keys: KeyProvider,
     @Inject(META_CLIENT) private readonly meta: MetaClient,
     private readonly audit: AuditService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
+
+  /**
+   * Desvio de webhook (docs/10 §14): só para WABAs conectadas pelo app da plataforma. Cliente com
+   * app próprio aponta o webhook do app dele direto para nós.
+   */
+  private webhookOverride(appSecret?: string) {
+    const uri = this.config.META_WEBHOOK_OVERRIDE_URL;
+    const verifyToken = this.config.META_WEBHOOK_VERIFY_TOKEN;
+    if (appSecret || !uri || !verifyToken) return undefined;
+    return { callbackUri: uri, verifyToken };
+  }
 
   /** Visão dos ativos do cliente (nunca inclui tokens). */
   async list(tenantId: string) {
@@ -362,7 +375,9 @@ export class AssetsService {
       api.getBusiness(businessId),
       api.listPhoneNumbers(wabaId),
     ]);
-    const subscribed = subscribe ? await api.subscribeApp(wabaId) : false;
+    const subscribed = subscribe
+      ? await api.subscribeApp(wabaId, this.webhookOverride(appSecret))
+      : false;
     return { business, waba, phones, subscribed };
   }
 

@@ -1,6 +1,7 @@
 import { signMetaPayload } from '@bm/meta-client';
 import { createMetaSim, type MetaSim } from '@bm/meta-sim';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MetaPoller } from '../assets/meta-poller.service';
 import { createHarness, type Harness, META_APP_SECRET, META_GRAPH_VERSION } from './harness';
 
 /**
@@ -60,7 +61,11 @@ beforeAll(async () => {
     appId: CLIENT_APP,
   });
   const simUrl = await sim.app.listen({ host: '127.0.0.1', port: 0 });
-  h = await createHarness({ metaBaseUrl: simUrl });
+  // desvio de webhook ligado: não pode valer para cliente com app próprio
+  h = await createHarness({
+    metaBaseUrl: simUrl,
+    env: { META_WEBHOOK_OVERRIDE_URL: 'https://painel.exemplo.test/webhooks/meta' },
+  });
   owner = await h.login(await h.createUser('owner'));
   ({ token } = sim.state.addFixture(
     {
@@ -112,6 +117,12 @@ describe('app próprio do cliente', () => {
       headers: { cookie: owner },
     });
     expect(sync.json().syncErrors).toEqual([]);
+    // o webhook do app dele já aponta para nós: sem desvio, e fora da consulta periódica
+    expect(sim.state.subscribedApps.get(IDS.waba)?.has(CLIENT_APP)).toBe(true);
+    expect(sim.state.webhookOverrides.has(IDS.waba)).toBe(false);
+    const polled = await h.app.get(MetaPoller).tick(Date.now());
+    expect(polled.templates).not.toContain(tenantId);
+    expect(polled.assets).not.toContain(tenantId);
   });
 
   it('webhook assinado com o secret do cliente é aceito só para as WABAs dele', async () => {

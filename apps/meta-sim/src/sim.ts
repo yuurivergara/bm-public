@@ -102,6 +102,8 @@ export class MetaSimState {
   readonly objects = new Map<string, StoredObject>();
   readonly tokens = new Map<string, TokenInfo>();
   readonly subscribedApps = new Map<string, Set<string>>();
+  /** Desvio da URL de webhook por WABA (override_callback_uri). */
+  readonly webhookOverrides = new Map<string, { uri: string; verifyToken: string }>();
   readonly errors: InjectedError[] = [];
   readonly requests: RecordedRequest[] = [];
   /** Último código de verificação "enviado" por número (o que chegaria por SMS/voz). */
@@ -121,6 +123,7 @@ export class MetaSimState {
     this.objects.clear();
     this.tokens.clear();
     this.subscribedApps.clear();
+    this.webhookOverrides.clear();
     this.errors.length = 0;
     this.requests.length = 0;
   }
@@ -233,7 +236,10 @@ export function createMetaSim(opts: MetaSimOptions) {
       method: req.method,
       path: rel,
       query: { ...(req.query as object), appsecret_proof: undefined, client_secret: undefined },
-      body: req.body,
+      body:
+        req.body && typeof req.body === 'object' && 'verify_token' in req.body
+          ? { ...(req.body as object), verify_token: '***' }
+          : req.body,
       at: new Date().toISOString(),
     });
     const injected = state.takeError(req.method, rel);
@@ -309,8 +315,12 @@ export function createMetaSim(opts: MetaSimOptions) {
       return notFound(reply, req.params.id);
     }
     const apps = [...(state.subscribedApps.get(waba.data.id) ?? [])];
+    const override = state.webhookOverrides.get(waba.data.id);
     return {
-      data: apps.map((id) => ({ whatsapp_business_api_data: { id, name: 'BM Platform (sim)' } })),
+      data: apps.map((id) => ({
+        whatsapp_business_api_data: { id, name: 'BM Platform (sim)' },
+        ...(override ? { override_callback_uri: override.uri } : {}),
+      })),
     };
   });
 
@@ -320,6 +330,26 @@ export function createMetaSim(opts: MetaSimOptions) {
     const waba = state.objects.get(req.params.id);
     if (waba?.kind !== 'waba' || !state.canAccess(token, waba.data.id)) {
       return notFound(reply, req.params.id);
+    }
+    // Desvio da URL de callback por WABA: com os dois campos grava; sem corpo, remove.
+    const body = (req.body ?? {}) as { override_callback_uri?: unknown; verify_token?: unknown };
+    if (body.override_callback_uri !== undefined || body.verify_token !== undefined) {
+      const uri = body.override_callback_uri;
+      if (typeof uri !== 'string' || !uri.startsWith('https://') || uri.length > 200) {
+        return graphError(reply, 400, {
+          message: '(#100) Param override_callback_uri must be a valid https URL',
+          code: 100,
+        });
+      }
+      if (typeof body.verify_token !== 'string' || !body.verify_token) {
+        return graphError(reply, 400, {
+          message: '(#100) Param verify_token is required',
+          code: 100,
+        });
+      }
+      state.webhookOverrides.set(waba.data.id, { uri, verifyToken: body.verify_token });
+    } else {
+      state.webhookOverrides.delete(waba.data.id);
     }
     const set = state.subscribedApps.get(waba.data.id) ?? new Set<string>();
     set.add(token.appId);
