@@ -53,8 +53,11 @@ services:
       - MAIL_FROM=${MAIL_FROM:-}
       # Arquivos de contatos enquanto são analisados (apagados depois); volume sobrevive a restart.
       - IMPORT_DIR=/data/imports
+      # Mídia da caixa de entrada (baixada ao chegar: o ID da Meta vale 7 dias). Ainda sem cópia fora da VPS.
+      - INBOX_MEDIA_DIR=/data/inbox-media
     volumes:
       - bm-imports:/data/imports
+      - bm-inbox-media:/data/inbox-media
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/readyz"]
       interval: 15s
@@ -166,5 +169,6 @@ services:
 volumes:
   bm-pgdata:
   bm-imports:
+  bm-inbox-media:
   # Destino local (WALG_FILE_PREFIX=/backups): só enquanto não houver destino fora da VPS.
   bm-backups:

@@ -1,6 +1,7 @@
 import { createMetaSim, type MetaSim } from '@bm/meta-sim';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { InboxEvents } from '../inbox/inbox-events.service';
+import { MediaWorker } from '../inbox/media-worker.service';
 import { WebhookProcessor } from '../webhooks/webhook-processor.service';
 import { createHarness, type Harness, META_APP_SECRET, META_GRAPH_VERSION } from './harness';
 
@@ -285,5 +286,82 @@ describe('entrada pelo webhook', () => {
       error_code: 131047,
       error_message: 'A janela de 24 h fechou: envie um modelo',
     });
+  });
+});
+
+describe('mídia recebida (download e entrega)', () => {
+  const image = async (bytes: string) => {
+    const from = newPhone();
+    await inbound({
+      from,
+      type: 'image',
+      media: { mime: 'image/png', data: Buffer.from(bytes).toString('base64') },
+    });
+    const [c] = await convs({ phone: from });
+    const [m] = await msgs(c?.id as string);
+    return m?.media_id as string;
+  };
+  const get = (mediaId: string, tenant = tenantId) =>
+    h.app.inject({
+      method: 'GET',
+      url: `/api/v1/tenants/${tenant}/inbox/media/${mediaId}`,
+      headers: { cookie: owner },
+    });
+
+  it('baixa, guarda e serve os mesmos bytes e o tipo; antes disso responde media_pending', async () => {
+    const id = await image('png-de-verdade');
+    const pending = await get(id);
+    expect(pending.statusCode).toBe(404);
+    expect(pending.json().code).toBe('media_pending');
+    expect(await h.app.get(MediaWorker).drainOnce()).toBeGreaterThanOrEqual(1);
+    const r = await get(id);
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.headers['content-type']).toBe('image/png');
+    expect(r.headers['cache-control']).toBe('private, max-age=86400');
+    expect(r.rawPayload.toString()).toBe('png-de-verdade');
+    const q = await h.admin`select 1 from media_download_queue where media_id = ${id}`;
+    expect(q).toHaveLength(0);
+  });
+
+  it('sha256 diferente: tenta de novo mais tarde', async () => {
+    const id = await image('conteudo');
+    await h.admin`update inbox_media set sha256 = 'outro' where id = ${id}`;
+    await h.app.get(MediaWorker).drainOnce();
+    const [m] = await h.admin<
+      { status: string }[]
+    >`select status from inbox_media where id = ${id}`;
+    const [q] = await h.admin<{ attempts: number; later: boolean }[]>`
+      select attempts, next_at > now() as later from media_download_queue where media_id = ${id}`;
+    expect(m?.status).toBe('pending');
+    expect(q).toMatchObject({ attempts: 1, later: true });
+  });
+
+  it('erro depois de 7 dias da chegada: desiste e marca failed', async () => {
+    const id = await image('velho');
+    await h.admin`update inbox_media set sha256 = 'outro', created_at = now() - interval '8 days'
+                   where id = ${id}`;
+    await h.app.get(MediaWorker).drainOnce();
+    const [m] = await h.admin<{ status: string; error: string }[]>`
+      select status, error from inbox_media where id = ${id}`;
+    expect(m?.status).toBe('failed');
+    expect(m?.error).toBeTruthy();
+    expect(await h.admin`select 1 from media_download_queue where media_id = ${id}`).toHaveLength(
+      0,
+    );
+  });
+
+  it('mídia de outra empresa: 404', async () => {
+    const id = await image('segredo');
+    await h.app.get(MediaWorker).drainOnce();
+    const other = (
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/v1/tenants',
+        headers: { cookie: owner },
+        payload: { name: 'Outra empresa' },
+      })
+    ).json().id as string;
+    const r = await get(id, other);
+    expect(r.statusCode).toBe(404);
   });
 });

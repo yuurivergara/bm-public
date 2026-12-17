@@ -17,7 +17,7 @@ ENV WEB_DIST_DIR=/app/web
 ENV SITE_DIST_DIR=/app/site
 WORKDIR /app
 RUN addgroup -S app && adduser -S app -G app \
- && install -d -o app -g app -m 700 /data/imports
+ && install -d -o app -g app -m 700 /data/imports /data/inbox-media
 COPY --from=build --chown=app:app /out ./
 COPY --from=build /repo/apps/web/dist /app/web
 COPY --from=build /repo/apps/site/dist /app/site

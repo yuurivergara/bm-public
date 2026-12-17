@@ -88,6 +88,19 @@ const schema = z.object({
     .default('true')
     .transform((v) => v === 'true'),
   WEBHOOK_PROCESSOR_INTERVAL_MS: z.coerce.number().int().positive().default(2_000),
+  /** Mídia da caixa de entrada (F2): pasta no disco (volume bm-inbox-media em produção). */
+  INBOX_MEDIA_DIR: z.string().default(join(tmpdir(), 'bm-inbox-media')),
+  /** Maior mídia aceita: o limite da Meta para documento (docs/10 §15). */
+  INBOX_MEDIA_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(100 * 1024 * 1024),
+  INBOX_MEDIA_WORKER_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  INBOX_MEDIA_WORKER_INTERVAL_MS: z.coerce.number().int().positive().default(3_000),
   /** Pasta dos arquivos de importação enquanto são analisados (apagados depois). */
   IMPORT_DIR: z.string().default(join(tmpdir(), 'bm-imports')),
   /** Tamanho máximo do arquivo de contatos (1M linhas de CSV cabem com folga em 200 MB). */
