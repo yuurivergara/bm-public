@@ -593,3 +593,66 @@ export interface Project {
   createdAt: string;
   items: Record<ProjectItemKind, number>;
 }
+
+// ------------------------------------------------------------------ caixa de entrada (F2)
+
+export interface Conversation {
+  id: string;
+  phoneNumber: { id: string; displayPhone: string | null; verifiedName: string | null };
+  waPhone: string | null;
+  waUserId: string | null;
+  profileName: string | null;
+  status: 'open' | 'closed';
+  assignee: { id: string; name: string | null } | null;
+  lastInboundAt: string | null;
+  windowEndsAt: string | null;
+  lastMessageAt: string;
+  lastPreview: string | null;
+  unreadCount: number;
+}
+
+export interface InboxMessage {
+  id: string;
+  direction: 'in' | 'out' | 'note';
+  wamid: string | null;
+  type: string;
+  body: string | null;
+  payload: {
+    campaign?: { id: string; name: string };
+    location?: { latitude: number; longitude: number; name?: string; address?: string };
+    contacts?: { name?: { formatted_name?: string }; phones?: { phone?: string }[] }[];
+    reaction?: { messageId?: string; emoji?: string };
+    interactive?: { kind: string; id?: string; title?: string };
+    template?: { id: string; name: string };
+    filename?: string;
+    voice?: boolean;
+    [k: string]: unknown;
+  };
+  replyToWamid: string | null;
+  status: string;
+  errorCode: number | null;
+  errorMessage: string | null;
+  sentBy: { id: string; name: string | null } | null;
+  createdAt: string;
+  media: {
+    id: string;
+    status: 'pending' | 'stored' | 'failed' | null;
+    mime: string | null;
+    filename: string | null;
+    size: number | null;
+  } | null;
+}
+
+export interface QuickReply {
+  id: string;
+  shortcut: string;
+  body: string;
+  updatedAt: string;
+}
+
+export interface InboxSummary {
+  unread: number;
+  mine: number;
+}
+
+export type ConversationFilter = 'mine' | 'unassigned' | 'all' | 'closed';

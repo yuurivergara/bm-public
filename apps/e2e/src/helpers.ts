@@ -1,9 +1,10 @@
-import { mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { encryptSecret, LocalKeyProvider } from '@bm/shared';
 import { type APIRequestContext, expect, type Page, type TestInfo } from '@playwright/test';
 import { authenticator } from 'otplib';
 import postgres from 'postgres';
+import { E2E_MEDIA_DIR } from './paths';
 
 export const VIEWPORTS = {
   mobile: { width: 390, height: 844 },
@@ -255,4 +256,143 @@ export async function seedDispatch(tenantId: string, size = 40): Promise<Dispatc
     select ${list?.id}, id, ${tenantId} from c`;
   await s`update contact_lists set size = ${size} where id = ${list?.id}`;
   return { phones, templates: { a, b, cupom }, listId: list?.id as string, listName };
+}
+
+export interface InboxSeed {
+  marina: string;
+  rafael: string;
+  closed: string;
+  username: string;
+}
+
+/**
+ * Conversas da caixa de entrada direto no banco (o servidor de e2e não fala com a Meta), em cima
+ * de uma empresa já preparada por `seedDispatch` (o número da conversa é o primeiro dela).
+ */
+export async function seedInbox(tenantId: string, seed: DispatchSeed): Promise<InboxSeed> {
+  const s = db();
+  const phoneId = seed.phones[0]?.id as string;
+  const min = (m: number) => new Date(Date.now() - m * 60_000);
+  const conv = async (o: {
+    name: string | null;
+    phone: string | null;
+    user?: string;
+    inbound: Date | null;
+    status?: string;
+    unread?: number;
+    preview: string;
+    at: Date;
+  }) => {
+    const [r] = await s`
+      insert into conversations (tenant_id, phone_number_id, wa_user_id, wa_phone, profile_name, status,
+                                 last_inbound_at, last_message_at, last_preview, unread_count)
+      values (${tenantId}, ${phoneId}, ${o.user ?? (o.phone ? `BR.${o.phone}` : null)}, ${o.phone}, ${o.name},
+              ${o.status ?? 'open'}, ${o.inbound}, ${o.at}, ${o.preview}, ${o.unread ?? 0})
+      returning id`;
+    return r?.id as string;
+  };
+  const msg = async (
+    c: string,
+    o: {
+      dir: 'in' | 'out' | 'note';
+      type?: string;
+      body?: string | null;
+      at: Date;
+      status?: string;
+      payload?: object;
+      media?: string | null;
+    },
+  ) => {
+    await s`
+      insert into inbox_messages (tenant_id, conversation_id, direction, wamid, type, body, payload, media_id,
+                                  status, created_at)
+      values (${tenantId}, ${c}, ${o.dir}, ${o.dir === 'note' ? null : `wamid.e2e.${uid()}`}, ${o.type ?? 'text'},
+              ${o.body ?? null}, ${s.json((o.payload ?? {}) as postgres.JSONValue)}, ${o.media ?? null},
+              ${o.status ?? (o.dir === 'in' ? 'received' : 'read')}, ${o.at})`;
+  };
+  const marina = await conv({
+    name: 'Marina Alves',
+    phone: '5511987654321',
+    inbound: min(4),
+    unread: 2,
+    preview: '📷 Esse aqui no 38',
+    at: min(4),
+  });
+  const [img] = await s`
+    insert into inbox_media (tenant_id, meta_media_id, mime_type, size_bytes, filename, status, storage_key)
+    values (${tenantId}, ${`m-${uid()}`}, 'image/png', 4096, 'tenis.png', 'stored', 'x') returning id`;
+  const key = `${tenantId}/${img?.id}`;
+  mkdirSync(join(E2E_MEDIA_DIR, tenantId), { recursive: true });
+  copyFileSync(join(__dirname, '../fixtures/produto.png'), join(E2E_MEDIA_DIR, key));
+  await s`update inbox_media set storage_key = ${key} where id = ${img?.id}`;
+  await msg(marina, {
+    dir: 'in',
+    body: 'Oi! Vi a oferta de Natal, o desconto vale para o tênis azul?',
+    at: min(26),
+    payload: { campaign: { id: 'x', name: 'Natal: 20% na loja toda' } },
+  });
+  await msg(marina, {
+    dir: 'out',
+    body: 'Oi, Marina! Vale sim, 20% em todos os tênis até domingo. Qual numeração?',
+    at: min(22),
+  });
+  await msg(marina, {
+    dir: 'note',
+    type: 'note',
+    body: 'Cliente recorrente, comprou em novembro. Oferecer frete grátis.',
+    at: min(20),
+  });
+  await msg(marina, {
+    dir: 'in',
+    type: 'image',
+    body: 'Esse aqui no 38',
+    at: min(5),
+    media: img?.id as string,
+  });
+  await msg(marina, {
+    dir: 'in',
+    type: 'location',
+    body: 'Shopping Center Norte',
+    at: min(4),
+    payload: {
+      location: {
+        latitude: -23.5146,
+        longitude: -46.6237,
+        name: 'Shopping Center Norte',
+        address: 'Tv. Casalbuono, 120',
+      },
+    },
+  });
+  const rafael = await conv({
+    name: 'Rafael Souza',
+    phone: '5521976543210',
+    inbound: new Date(Date.now() - 50 * 3600_000),
+    preview: 'Obrigado, vou pensar',
+    at: new Date(Date.now() - 50 * 3600_000),
+  });
+  await msg(rafael, {
+    dir: 'in',
+    body: 'Obrigado, vou pensar',
+    at: new Date(Date.now() - 50 * 3600_000),
+  });
+  const closed = await conv({
+    name: 'Joana Prado',
+    phone: '5531965432109',
+    inbound: min(300),
+    status: 'closed',
+    preview: 'Chegou certinho, obrigada!',
+    at: min(300),
+  });
+  await msg(closed, { dir: 'in', body: 'Chegou certinho, obrigada!', at: min(300) });
+  const username = await conv({
+    name: 'Bia',
+    phone: null,
+    user: 'BR.bia-loja',
+    inbound: min(60),
+    unread: 1,
+    preview: 'Vocês entregam em Campinas?',
+    at: min(60),
+  });
+  await msg(username, { dir: 'in', body: 'Vocês entregam em Campinas?', at: min(60) });
+  return { marina, rafael, closed, username };
 }

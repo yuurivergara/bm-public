@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { createApp } from '@bm/api/dist/app.js';
 import { loadConfig } from '@bm/api/dist/config/config.js';
 import { createTestDatabase } from '@bm/db';
+import { E2E_MEDIA_DIR } from './paths';
 
 /**
  * Sobe a API real (com o painel e o site já compilados) contra um banco isolado.
@@ -28,6 +29,8 @@ export async function startE2EServer() {
     IMPORT_PROCESSOR_ENABLED: 'false',
     CAMPAIGN_ENGINE_ENABLED: 'false',
     META_POLLER_ENABLED: 'false',
+    INBOX_MEDIA_WORKER_ENABLED: 'false',
+    INBOX_MEDIA_DIR: E2E_MEDIA_DIR,
     WEB_DIST_DIR: resolve(__dirname, '../../web/dist'),
     SITE_DIST_DIR: resolve(__dirname, '../../site/dist'),
   });

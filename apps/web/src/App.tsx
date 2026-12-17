@@ -27,6 +27,7 @@ import {
   WhatsAppPage,
 } from './pages/customer/Sections';
 import { ImportWizardPage } from './pages/ImportWizard';
+import { InboxPage } from './pages/inbox/InboxPage';
 import { NewCampaignPage } from './pages/NewCampaign';
 import { NumbersPage } from './pages/Numbers';
 import { TenantDetailPage } from './pages/TenantDetail';
@@ -83,6 +84,12 @@ function RequirePermission({
   return <>{children}</>;
 }
 
+function CustomerInbox() {
+  const { tenant } = useAuth();
+  if (!tenant) return null;
+  return <InboxPage tenantId={tenant.tenantId} basePath="/conversas" />;
+}
+
 function LegacyRedirect() {
   const location = useLocation();
   return <Navigate to={`/admin${location.pathname}${location.search}`} replace />;
@@ -135,6 +142,8 @@ function Panel() {
             }
           >
             <Route path="inicio" element={<CustomerHomePage />} />
+            <Route path="conversas" element={<CustomerInbox />} />
+            <Route path="conversas/:conversationId" element={<CustomerInbox />} />
             <Route path="empresa" element={<CompanyPage />} />
             <Route path="whatsapp" element={<WhatsAppPage />} />
             <Route path="numero" element={<NumberPage />} />
@@ -160,6 +169,7 @@ function Panel() {
             <Route path="clientes" element={<TenantsPage />} />
             <Route path="clientes/:tenantId/importar" element={<ImportWizardPage />} />
             <Route path="clientes/:tenantId/:tab?" element={<TenantDetailPage />} />
+            <Route path="clientes/:tenantId/:tab/:conversationId" element={<TenantDetailPage />} />
             <Route path="disparos" element={<CampaignsPage />} />
             <Route path="disparos/novo" element={<NewCampaignPage />} />
             <Route path="disparos/:tenantId/:campaignId" element={<CampaignDetailPage />} />
