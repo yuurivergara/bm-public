@@ -47,6 +47,10 @@ services:
       - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN:-}
       - TWILIO_BUNDLE_SID=${TWILIO_BUNDLE_SID:-}
       - TWILIO_ADDRESS_SID=${TWILIO_ADDRESS_SID:-}
+      # E-mail (cadastro, códigos, aprovação): deploy/set-smtp.sh. Sem SMTP_URL os e-mails ficam
+      # só na fila (email_outbox) e o cliente não recebe o código do cadastro.
+      - SMTP_URL=${SMTP_URL:-}
+      - MAIL_FROM=${MAIL_FROM:-}
       # Arquivos de contatos enquanto são analisados (apagados depois); volume sobrevive a restart.
       - IMPORT_DIR=/data/imports
     volumes:
