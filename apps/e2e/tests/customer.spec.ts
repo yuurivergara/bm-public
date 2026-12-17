@@ -12,7 +12,7 @@ const ROUTES: [string, string][] = [
   ['/app/inicio', 'Para o primeiro disparo'],
   ['/app/empresa', 'Empresa'],
   ['/app/whatsapp', 'Conexão WhatsApp'],
-  ['/app/numero', 'Número'],
+  ['/app/numero', 'Números'],
   ['/app/modelos', 'Modelos de mensagem'],
   ['/app/contatos', 'Contatos'],
   ['/app/opt-out', 'Opt-out'],

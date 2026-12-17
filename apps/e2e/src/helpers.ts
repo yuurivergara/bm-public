@@ -159,3 +159,77 @@ export function randomCnpj(): string {
   const d2 = dv([...base, d1]);
   return [...base, d1, d2].join('');
 }
+
+export interface DispatchSeed {
+  phones: { id: string; display: string }[];
+  templates: { a: string; b: string };
+  listId: string;
+  listName: string;
+}
+
+const uid = () => Math.random().toString(16).slice(2, 10);
+
+/**
+ * Prepara uma empresa para disparar (sem a Meta): aprovada, com plano, saldo, conexão ativa,
+ * dois números conectados na mesma conta, dois modelos aprovados e uma lista com `size` contatos.
+ */
+export async function seedDispatch(tenantId: string, size = 40): Promise<DispatchSeed> {
+  const s = db();
+  const keys = new LocalKeyProvider(process.env.E2E_MASTER_KEY as string);
+  const token = await encryptSecret('token-e2e-sem-meta', keys);
+  await s`update tenants set approval_status = 'approved' where id = ${tenantId}`;
+  const [plan] = await s`insert into plans (code, name, message_price_millis, limits, public)
+    values (${`e2e-disparo-${uid()}`}, 'Plano E2E', 85, '{}', false) returning id`;
+  await s`insert into subscriptions (tenant_id, plan_id, status) values (${tenantId}, ${plan?.id}, 'active')
+    on conflict (tenant_id) do update set plan_id = excluded.plan_id, status = 'active'`;
+  await s`insert into wallet_ledger (tenant_id, kind, amount_millis, note)
+    values (${tenantId}, 'topup', 50000, 'Saldo do teste')`;
+  const [conn] =
+    await s`insert into meta_connections (tenant_id, kind, method, access_token_enc, key_id, token_last4)
+    values (${tenantId}, 'system_user', 'manual', ${token}, 'local', 'e2e0') returning id`;
+  const [bp] =
+    await s`insert into business_portfolios (tenant_id, meta_business_id, name, verification_status, messaging_limit_tier, messaging_limit_value)
+    values (${tenantId}, ${`bp-${uid()}`}, 'Loja E2E', 'not_verified', 'TIER_250', 250) returning id`;
+  const [waba] =
+    await s`insert into whatsapp_accounts (tenant_id, portfolio_id, connection_id, meta_waba_id, name)
+    values (${tenantId}, ${bp?.id}, ${conn?.id}, ${`waba-${uid()}`}, 'Conta principal') returning id`;
+  const phones: { id: string; display: string }[] = [];
+  for (const [e164, display] of [
+    ['+5511930001001', '+55 11 93000-1001'],
+    ['+5511930001002', '+55 11 93000-1002'],
+  ] as const) {
+    const [p] =
+      await s`insert into phone_numbers (tenant_id, waba_id, meta_phone_number_id, phone_e164, display_phone_number, verified_name, status, quality_rating)
+      values (${tenantId}, ${waba?.id}, ${`pn-${uid()}`}, ${`${e164.slice(0, -4)}${Math.floor(1000 + Math.random() * 8999)}`}, ${display}, 'Loja E2E', 'connected', 'GREEN') returning id`;
+    phones.push({ id: p?.id as string, display });
+  }
+  const tpl = async (name: string, text: string) => {
+    const [t] =
+      await s`insert into message_templates (tenant_id, waba_id, meta_template_id, name, language, category, status, components)
+      values (${tenantId}, ${waba?.id}, ${`tpl-${uid()}`}, ${name}, 'pt_BR', 'MARKETING', 'APPROVED',
+        ${s.json([
+          { type: 'BODY', text, example: { body_text: [['Ana']] } },
+          { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Não quero receber' }] },
+        ])}) returning id`;
+    return t?.id as string;
+  };
+  const a = await tpl(
+    'oferta_natal',
+    'Oi, {{1}}! O Natal chegou com 20% de desconto na loja toda.',
+  );
+  const b = await tpl('oferta_natal_curta', '{{1}}, 20% de desconto só até domingo. Aproveite!');
+  const listName = 'Clientes de dezembro';
+  const [list] =
+    await s`insert into contact_lists (tenant_id, name) values (${tenantId}, ${listName}) returning id`;
+  await s`
+    with c as (
+      insert into contacts (tenant_id, phone_e164, phone_hash, name)
+      select ${tenantId}, '+55119' || lpad((40000000 + g)::text, 8, '0'), gen_random_bytes(32),
+             (array['Ana','Bruno','Carla','Diego','Elisa','Fábio','Gabi','Hugo'])[1 + g % 8]
+        from generate_series(1, ${size}) g
+      returning id)
+    insert into contact_list_members (list_id, contact_id, tenant_id)
+    select ${list?.id}, id, ${tenantId} from c`;
+  await s`update contact_lists set size = ${size} where id = ${list?.id}`;
+  return { phones, templates: { a, b }, listId: list?.id as string, listName };
+}

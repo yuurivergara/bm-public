@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
+import { CampaignReport } from '../components/CampaignReport';
 import { CampaignsUnavailable } from '../components/CampaignTable';
 import { IconBack } from '../components/icons';
 import {
@@ -23,6 +24,7 @@ import { api, isNotFound } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import {
   allowedActions,
+  type CampaignAction,
   deliveredOrRead,
   isActive,
   processed,
@@ -34,7 +36,7 @@ import { usePaths, useScopedTenantId } from '../lib/paths';
 import { keys, tenantPath, useTenant } from '../lib/queries';
 import type { Campaign, Recipient } from '../lib/types';
 
-type Action = 'start' | 'pause' | 'resume' | 'cancel';
+type Action = CampaignAction;
 
 const ACTION_UI: Record<
   Action,
@@ -54,6 +56,18 @@ const ACTION_UI: Record<
     text: 'Retomar',
     title: 'Retomar o envio?',
     message: 'O envio continua de onde parou.',
+  },
+  finish: {
+    text: 'Finalizar',
+    title: 'Finalizar este disparo?',
+    message:
+      'Quem ainda está na fila não recebe, e o valor reservado para essas mensagens volta para a carteira. O relatório fica completo.',
+  },
+  'retry-uncertain': {
+    text: 'Reenviar sem confirmação',
+    title: 'Reenviar as mensagens sem confirmação?',
+    message:
+      'A Meta não confirmou essas mensagens. Algumas podem ter chegado: reenviar pode fazer o contato receber duas vezes. Só reenvie se tiver certeza de que não chegaram.',
   },
   cancel: {
     text: 'Cancelar disparo',
@@ -164,13 +178,29 @@ function Recipients({
   );
 }
 
+const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
+
+/** Ritmo do disparo em uma frase. */
+function paceText(c: Campaign): string {
+  const parts: string[] = [];
+  if (c.batchSize && c.batchIntervalMinutes)
+    parts.push(`ondas de ${formatNumber(c.batchSize)} a cada ${c.batchIntervalMinutes} min`);
+  if (c.dailyCap) parts.push(`até ${formatNumber(c.dailyCap)} por dia`);
+  if (c.windowStartHour != null && c.windowEndHour != null)
+    parts.push(`entre ${hh(c.windowStartHour)} e ${hh(c.windowEndHour)}`);
+  if (!parts.length) return 'O mais rápido que o limite permitir';
+  const t = parts.join(', ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 export function CampaignDetailPage() {
   const { campaignId = '' } = useParams();
   const tenantId = useScopedTenantId();
   const paths = usePaths();
   const location = useLocation();
   const startError = (location.state as { startError?: string } | null)?.startError;
-  const { can } = useAuth();
+  const { can, kind } = useAuth();
+  const isCustomer = kind === 'customer';
   const qc = useQueryClient();
   const tenant = useTenant(tenantId);
   const [confirming, setConfirming] = useState<Action>();
@@ -186,6 +216,7 @@ export function CampaignDetailPage() {
       qc.setQueryData(keys.campaign(tenantId, campaignId), c);
       qc.invalidateQueries({ queryKey: keys.campaigns(tenantId) });
       qc.invalidateQueries({ queryKey: ['recipients', tenantId, campaignId] });
+      qc.invalidateQueries({ queryKey: keys.report(tenantId, campaignId) });
       setConfirming(undefined);
     },
   });
@@ -222,7 +253,7 @@ export function CampaignDetailPage() {
   }
   const c = campaign.data;
   const k = c.counts;
-  const actions = can('campaigns.write') ? allowedActions(c.status) : [];
+  const actions = can('campaigns.write') ? allowedActions(c.status, k.uncertain) : [];
   const pct = progressPct(k);
 
   return (
@@ -235,11 +266,11 @@ export function CampaignDetailPage() {
             <StatusBadge label={campaignStatus(c.status)} />
           </span>
         }
-        description={tenant.data ? `Cliente: ${tenant.data.name}` : undefined}
+        description={tenant.data && !isCustomer ? `Cliente: ${tenant.data.name}` : undefined}
         actions={actions.map((a) => (
           <Button
             key={a}
-            variant={a === 'cancel' ? 'secondary' : a === 'pause' ? 'secondary' : 'primary'}
+            variant={a === 'start' || a === 'resume' ? 'primary' : 'secondary'}
             onClick={() => {
               act.reset();
               setConfirming(a);
@@ -254,6 +285,11 @@ export function CampaignDetailPage() {
         {startError && c.status === 'draft' && (
           <Alert tone="danger" title="O disparo foi criado, mas não começou">
             {startError} Corrija e use “Disparar agora”.
+          </Alert>
+        )}
+        {c.status === 'scheduled' && (
+          <Alert tone="info" title="Disparo agendado">
+            Começa sozinho em {formatDateTime(c.scheduledAt)}. Até lá dá para pausar ou cancelar.
           </Alert>
         )}
         {c.status === 'paused' && (
@@ -312,13 +348,48 @@ export function CampaignDetailPage() {
           </div>
         </Card>
 
+        {c.status !== 'draft' && (
+          <CampaignReport
+            tenantId={tenantId}
+            campaignId={campaignId}
+            live={isActive(c.status)}
+            canExport={can('contacts.read')}
+          />
+        )}
+
         <Card title="Detalhes">
           <DefinitionList
             items={[
-              ['Número de envio', c.displayPhone],
+              [
+                (c.numbers?.length ?? 0) > 1 ? 'Números de envio' : 'Número de envio',
+                c.numbers?.length ? (
+                  <span key="n" className="block space-y-1">
+                    {c.numbers.map((n) => (
+                      <span key={n.phoneNumberId} className="block">
+                        {n.displayPhone ?? '—'}
+                        {n.cap ? ` · até ${formatNumber(n.cap)}` : ''}
+                        {n.status === 'paused' ? (
+                          <span className="block text-xs text-warn">
+                            Pausado{n.pauseReason ? `: ${n.pauseReason}` : ''}
+                          </span>
+                        ) : null}
+                      </span>
+                    ))}
+                  </span>
+                ) : (
+                  c.displayPhone
+                ),
+              ],
               ['Lista', c.listName],
-              ['Modelo', `${c.templateName} (${c.language})`],
+              [
+                'Modelo',
+                c.templateBName
+                  ? `A: ${c.templateName} (${c.abSplit}%) · B: ${c.templateBName} (${100 - (c.abSplit ?? 50)}%)`
+                  : `${c.templateName} (${c.language})`,
+              ],
+              ['Ritmo', paceText(c)],
               ['Criado em', formatDateTime(c.createdAt)],
+              ['Agendado para', formatDateTime(c.scheduledAt)],
               ['Início', formatDateTime(c.startedAt)],
               ['Fim', formatDateTime(c.finishedAt)],
             ]}

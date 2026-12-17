@@ -312,7 +312,14 @@ export interface ManagedUser {
 
 // ------------------------------------------------------------------ disparos (contrato do S5)
 
-export type CampaignStatus = 'draft' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed';
+export type CampaignStatus =
+  | 'draft'
+  | 'scheduled'
+  | 'running'
+  | 'paused'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
 
 export type VariableSource = 'name' | 'attribute' | 'fixed';
 
@@ -351,6 +358,108 @@ export interface Campaign {
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;
+  templateBId?: string | null;
+  templateBName?: string | null;
+  abSplit?: number | null;
+  scheduledAt?: string | null;
+  batchSize?: number | null;
+  batchIntervalMinutes?: number | null;
+  dailyCap?: number | null;
+  windowStartHour?: number | null;
+  windowEndHour?: number | null;
+  messagePriceMillis?: number;
+  reservedMillis?: number | string;
+  chargedCount?: number;
+  numbers?: CampaignNumber[];
+}
+
+export interface CampaignNumber {
+  phoneNumberId: string;
+  displayPhone: string | null;
+  cap: number | null;
+  status: 'active' | 'paused';
+  pauseReason: string | null;
+  total: number;
+  pending: number;
+}
+
+export interface CampaignEstimate {
+  audience: number;
+  priceMillis: number | null;
+  costMillis: number | null;
+  balanceMillis: number;
+  enough: boolean;
+  reason: string | null;
+}
+
+export interface Funnel {
+  sent: number;
+  delivered: number;
+  read: number;
+  replied: number;
+  failed: number;
+}
+
+export interface CampaignReport {
+  name: string;
+  funnel: Funnel & { uncertain: number; pending: number; total: number };
+  rates: { delivered: number; read: number; replied: number; failed: number };
+  failures: { code: number | null; message: string | null; n: number }[];
+  daily: (Funnel & { day: string })[];
+  byNumber: (Funnel & { phoneNumberId: string; displayPhone: string | null; pending: number })[];
+  variants: (Funnel & { variant: string; template: string | null })[];
+  optOuts: number;
+  cost: {
+    priceMillis: number;
+    chargedCount: number;
+    chargedMillis: number;
+    reservedMillis: number;
+  };
+  recommendations: string[];
+}
+
+export interface Ramp {
+  current: number | null;
+  next: number | null;
+  path: 'scaling' | 'automatic' | 'max';
+  progress: number;
+  target: number | null;
+  steps: { text: string; done: boolean }[];
+  blockers: string[];
+}
+
+export interface CapacityPortfolio {
+  portfolioId: string;
+  name: string | null;
+  tier: string | null;
+  metaLimit: number | null;
+  limit: number | null;
+  used24h: number;
+  available: number | null;
+  unique7d: number;
+  unique30d: number;
+  verificationStatus: string | null;
+  ramp: Ramp;
+}
+
+export interface PhoneHealth {
+  id: string;
+  displayPhone: string | null;
+  verifiedName: string | null;
+  status: string | null;
+  qualityRating: string | null;
+  throughput: string | null;
+  tier: string | null;
+  portfolioLimit: number | null;
+  tags: string[];
+  projectId: string | null;
+  wabaName: string | null;
+  portfolioId: string;
+  lastSentAt: string | null;
+  pending: number;
+  sent24h: number;
+  activeCampaigns: number;
+  issues: string[];
 }
 
 export type RecipientStatus =
@@ -384,6 +493,7 @@ export interface Capacity {
     qualityRating: string | null;
     throughput: string | number | null;
   }[];
+  portfolios?: CapacityPortfolio[];
 }
 
 // ------------------------------------------------------------------ área do cliente (SaaS)

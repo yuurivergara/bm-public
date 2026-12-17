@@ -12,6 +12,7 @@ import type {
   LedgerEntry,
   OnboardingLinks,
   Page,
+  PhoneHealth,
   Project,
   Suppression,
   Template,
@@ -34,6 +35,8 @@ export const keys = {
   recipients: (tid: string, cid: string, status: string) =>
     ['recipients', tid, cid, status] as const,
   capacity: (id: string) => ['capacity', id] as const,
+  phoneHealth: (id: string) => ['phone-health', id] as const,
+  report: (tid: string, cid: string) => ['campaign-report', tid, cid] as const,
   onboardingLinks: (id: string) => ['onboarding-links', id] as const,
 };
 
@@ -52,8 +55,8 @@ export async function fetchAllTenants(): Promise<Tenant[]> {
   return out;
 }
 
-export const useAllTenants = () =>
-  useQuery({ queryKey: keys.allTenants, queryFn: fetchAllTenants });
+export const useAllTenants = (enabled = true) =>
+  useQuery({ queryKey: keys.allTenants, queryFn: fetchAllTenants, enabled });
 
 export const useTenant = (id: string) =>
   useQuery({ queryKey: keys.tenant(id), queryFn: () => api.get<Tenant>(t(id)) });
@@ -125,6 +128,14 @@ export const useCapacity = (id: string, enabled = true) =>
   useQuery({
     queryKey: keys.capacity(id),
     queryFn: () => api.get<Capacity>(`${t(id)}/capacity`),
+    enabled,
+  });
+
+export const usePhoneHealth = (id: string, enabled = true) =>
+  useQuery({
+    queryKey: keys.phoneHealth(id),
+    queryFn: () =>
+      api.get<{ data: PhoneHealth[] }>(`${t(id)}/phone-numbers/health`).then((r) => r.data),
     enabled,
   });
 

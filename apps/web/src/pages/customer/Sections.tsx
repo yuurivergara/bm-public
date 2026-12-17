@@ -5,6 +5,7 @@ import { TenantCampaignsTab } from '../tenant/CampaignsTab';
 import { ConnectionTab } from '../tenant/ConnectionTab';
 import { ContactsTab } from '../tenant/ContactsTab';
 import { NumberTab } from '../tenant/NumberTab';
+import { PhonesPanel } from '../tenant/PhonesPanel';
 import { SuppressionsTab } from '../tenant/SuppressionsTab';
 import { TemplatesTab } from '../tenant/TemplatesTab';
 
@@ -38,8 +39,16 @@ export const WhatsAppPage = () => (
 );
 
 export const NumberPage = () => (
-  <Section title="Número" description="O número que envia as suas mensagens pela API oficial.">
-    {(id) => <NumberTab tenantId={id} />}
+  <Section
+    title="Números"
+    description="Os números que enviam as suas mensagens pela API oficial, a saúde de cada um e o seu limite de envio."
+  >
+    {(id) => (
+      <div className="space-y-6">
+        <PhonesPanel tenantId={id} />
+        <NumberTab tenantId={id} />
+      </div>
+    )}
   </Section>
 );
 

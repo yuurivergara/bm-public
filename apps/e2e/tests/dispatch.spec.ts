@@ -1,0 +1,148 @@
+import { expect, test } from '@playwright/test';
+import { createCustomer, db, expectNoHorizontalOverflow, seedDispatch, shot } from '../src/helpers';
+
+test.describe('disparo completo (F1)', () => {
+  test('assistente: dois números, A/B, agendamento, ondas e custo', async ({ page }, info) => {
+    const c = await createCustomer(page, 'Loja do Natal');
+    const seed = await seedDispatch(c.tenantId, 40);
+    await page.goto('/app/disparos/novo');
+
+    // números: os dois, com máximo no segundo
+    await expect(page.getByText('Por quais números de WhatsApp enviar?')).toBeVisible();
+    for (const p of seed.phones) await page.getByLabel(p.display).check();
+    await page.getByLabel('Máximo de mensagens por este número').last().fill('25');
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'disparo-numeros');
+    await page.getByRole('button', { name: 'Continuar' }).click();
+
+    await page.getByLabel(seed.listName).check();
+    await page.getByRole('button', { name: 'Continuar' }).click();
+
+    // modelo A e teste A/B
+    await page.getByRole('radio', { name: /^oferta_natal\s/ }).check();
+    await page.getByLabel('Comparar com outro modelo (teste A/B)').check();
+    await page
+      .getByLabel('Modelo B', { exact: true })
+      .selectOption({ label: 'oferta_natal_curta (pt_BR)' });
+    await expect(page.getByText('Divisão: 50% modelo A, 50% modelo B')).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'disparo-modelo-ab');
+    await page.getByRole('button', { name: 'Continuar' }).click();
+
+    // variáveis: {{1}} = nome do contato por padrão
+    await expect(page.getByText('Preencha as partes variáveis')).toBeVisible();
+    await page.getByRole('button', { name: 'Continuar' }).click();
+
+    // ritmo: agendado para amanhã às 9h, em ondas, só das 9h às 20h
+    await page.getByRole('radio', { name: /^Agendar/ }).check();
+    const t = new Date(Date.now() + 24 * 3600_000);
+    const day = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+    await page.getByLabel('Data e hora de início').fill(`${day}T09:00`);
+    await page.getByLabel('Enviar em ondas').check();
+    await page.getByLabel('Mensagens por onda').fill('10');
+    await page.getByLabel('Intervalo entre ondas (minutos)').fill('15');
+    await page.getByLabel('Enviar só em um horário do dia').check();
+    await page.getByLabel('Das', { exact: true }).selectOption('9');
+    await page.getByLabel('Até', { exact: true }).selectOption('20');
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'disparo-ritmo');
+    await page.getByRole('button', { name: 'Continuar' }).click();
+
+    // revisão: 40 contatos × R$ 0,085 = R$ 3,40; saldo R$ 50,00
+    await expect(page.getByText('Revise antes de disparar')).toBeVisible();
+    await expect(page.getByText('R$ 3,40 (R$ 0,085 por mensagem)')).toBeVisible();
+    await expect(page.getByText('R$ 50,00')).toBeVisible();
+    await expect(
+      page.getByText(/ondas de 10 a cada 15 minutos, só entre 09:00 e 20:00/),
+    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Enviar um teste' })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'disparo-revisao');
+
+    await page.getByRole('button', { name: /^Agendar para/ }).click();
+    await expect(page).toHaveURL(/\/app\/disparos\/[0-9a-f-]{36}$/);
+    await expect(page.getByText('Disparo agendado')).toBeVisible();
+    await expect(page.getByText('Ondas de 10 a cada 15 min, entre 09:00 e 20:00')).toBeVisible();
+    await expect(
+      page.getByText('A: oferta_natal (50%) · B: oferta_natal_curta (50%)'),
+    ).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'disparo-agendado');
+  });
+
+  test('relatório: funil, A/B, por número, falhas e recomendações', async ({ page }, info) => {
+    const c = await createCustomer(page, 'Loja do Relatório');
+    const seed = await seedDispatch(c.tenantId, 60);
+    const base = `/api/v1/tenants/${c.tenantId}`;
+    const created = await page.request.post(`${base}/campaigns`, {
+      data: {
+        name: 'Natal: clientes de dezembro',
+        listId: seed.listId,
+        templateId: seed.templates.a,
+        templateBId: seed.templates.b,
+        abSplit: 50,
+        phoneNumbers: seed.phones.map((p) => ({ phoneNumberId: p.id })),
+        variables: { '1': { source: 'name' } },
+      },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const id = (await created.json()).id as string;
+    const started = await page.request.post(`${base}/campaigns/${id}/start`, { data: {} });
+    expect(started.status(), await started.text()).toBe(200);
+
+    // simula o resultado do envio (o motor e a Meta ficam fora do e2e)
+    const s = db();
+    await s`
+      with r as (select id, row_number() over (order by id) as n from campaign_recipients where campaign_id = ${id})
+      update campaign_recipients cr set
+        status = case when r.n <= 4 then 'failed' when r.n <= 30 then 'read' when r.n <= 52 then 'delivered' else 'sent' end,
+        wamid = 'wamid.e2e.' || cr.id,
+        sent_at = case when r.n <= 4 then null else now() - interval '2 hours' end,
+        failed_at = case when r.n <= 4 then now() - interval '2 hours' end,
+        error_code = case when r.n <= 2 then 131026 when r.n <= 4 then 131049 end,
+        error_message = case when r.n <= 2 then 'Mensagem não entregue: número sem WhatsApp'
+                             when r.n <= 4 then 'Não entregue para manter a boa experiência do usuário' end,
+        delivered_at = case when r.n between 5 and 52 then now() - interval '2 hours' end,
+        read_at = case when r.n between 5 and 30 then now() - interval '1 hour' end,
+        replied_at = case when r.n between 5 and 14 then now() - interval '30 minutes' end
+      from r where r.id = cr.id`;
+    const finished = await page.request.post(`${base}/campaigns/${id}/finish`, { data: {} });
+    expect(finished.status(), await finished.text()).toBe(200);
+
+    await page.goto(`/app/disparos/${id}`);
+    await expect(page.getByRole('heading', { name: 'Resultado' })).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Funil do disparo' })).toContainText('Responderam');
+    await expect(page.getByRole('heading', { name: 'Teste A/B' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Por número' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Por que falharam' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'O que fazer agora' })).toBeVisible();
+    // finalizar acerta a carteira: 56 aceitas × R$ 0,085
+    await expect(page.getByText('R$ 4,76')).toBeVisible();
+    await expect(page.getByText(/responderam\. Responda rápido/)).toBeVisible();
+    const csv = page.getByRole('link', { name: 'Baixar planilha (CSV)' });
+    await expect(csv).toBeVisible();
+    const res = await page.request.get((await csv.getAttribute('href')) as string);
+    expect(res.status()).toBe(200);
+    expect((await res.text()).split('\n').filter(Boolean)).toHaveLength(61);
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'disparo-relatorio');
+  });
+
+  test('números: saúde, etiquetas e rampa de limite', async ({ page }, info) => {
+    const c = await createCustomer(page, 'Loja dos Números');
+    const seed = await seedDispatch(c.tenantId, 5);
+    await db()`update phone_numbers set quality_rating = 'YELLOW' where id = ${seed.phones[1]?.id as string}`;
+    await page.goto('/app/numero');
+    await expect(page.getByRole('heading', { name: '2 números' })).toBeVisible();
+    await expect(page.getByText('Qualidade em atenção')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Limite de envio' })).toBeVisible();
+    await expect(page.getByText('Caminho para 2 mil por dia')).toBeVisible();
+    await expect(page.getByText(/Verificar a empresa na Meta/)).toBeVisible();
+
+    await page.getByLabel(`Nova etiqueta para ${seed.phones[0]?.display}`).fill('Lançamento');
+    await page.getByRole('button', { name: 'Adicionar' }).first().click();
+    await expect(page.getByRole('button', { name: 'Remover etiqueta Lançamento' })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'numeros-saude');
+  });
+});

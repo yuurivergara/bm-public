@@ -51,6 +51,7 @@ export const campaignStatus = (s: string) =>
   pick(
     {
       draft: { text: 'Rascunho', tone: 'neutral' },
+      scheduled: { text: 'Agendado', tone: 'info' },
       running: { text: 'Enviando', tone: 'accent' },
       paused: { text: 'Pausado', tone: 'warn' },
       completed: { text: 'Concluído', tone: 'ok' },

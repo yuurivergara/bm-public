@@ -9,6 +9,7 @@ import {
   Button,
   buttonClass,
   Card,
+  Checkbox,
   ChoiceCards,
   DefinitionList,
   EmptyState,
@@ -24,8 +25,25 @@ import {
 import { api, errorMessage, isNotFound } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { daysNeeded } from '../lib/campaigns';
-import { formatDate, formatMaskedPhone, formatNumber, formatPhone, plural } from '../lib/format';
+import {
+  formatDate,
+  formatDateTime,
+  formatMaskedPhone,
+  formatMillis,
+  formatNumber,
+  formatPhone,
+  plural,
+} from '../lib/format';
 import { qualityRating, tenantStatus } from '../lib/labels';
+import {
+  HOURS,
+  hourLabel,
+  localInput,
+  type Pace,
+  paceErrors,
+  paceSummary,
+  posInt,
+} from '../lib/pace';
 import { usePaths } from '../lib/paths';
 import {
   connectedPhones,
@@ -47,9 +65,15 @@ import {
   templateFooter,
   templateHeader,
 } from '../lib/templates';
-import type { Campaign, ListMember, Template, VariableBinding } from '../lib/types';
+import type {
+  Campaign,
+  CampaignEstimate,
+  ListMember,
+  Template,
+  VariableBinding,
+} from '../lib/types';
 
-const STEPS = ['Cliente', 'Número', 'Lista', 'Modelo', 'Variáveis', 'Revisar'];
+const STEPS = ['Cliente', 'Números', 'Lista', 'Modelo', 'Variáveis', 'Ritmo', 'Revisar'];
 
 function NavButtons({
   onBack,
@@ -80,17 +104,36 @@ export function NewCampaignPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const tenants = useAllTenants();
 
   const paths = usePaths();
-  const { tenant: ownTenant } = useAuth();
+  const { tenant: ownTenant, kind } = useAuth();
+  const isCustomer = kind === 'customer';
+  // a lista de empresas é só da equipe da plataforma
+  const tenants = useAllTenants(!isCustomer);
   // cliente dispara só pela própria empresa: pula a escolha do cliente
   const fixedTenant = params.get('cliente') ?? ownTenant?.tenantId ?? '';
   const [step, setStep] = useState(fixedTenant ? 1 : 0);
   const [tenantId, setTenantId] = useState(fixedTenant);
-  const [phoneId, setPhoneId] = useState('');
+  const [phoneIds, setPhoneIds] = useState<string[]>([]);
+  const [caps, setCaps] = useState<Record<string, string>>({});
   const [listId, setListId] = useState(params.get('lista') ?? '');
   const [templateId, setTemplateId] = useState('');
+  const [abOn, setAbOn] = useState(false);
+  const [templateBId, setTemplateBId] = useState('');
+  const [abSplit, setAbSplit] = useState(50);
+  const [pace, setPace] = useState<Pace>(() => ({
+    when: 'now',
+    scheduledAt: localInput(new Date(Date.now() + 60 * 60_000)),
+    waves: false,
+    batchSize: '500',
+    batchInterval: '30',
+    dailyCap: '',
+    window: false,
+    windowStart: 9,
+    windowEnd: 20,
+  }));
+  const setPaceField = <K extends keyof Pace>(k: K, v: Pace[K]) =>
+    setPace((p) => ({ ...p, [k]: v }));
   const [bindings, setBindings] = useState<Record<string, VariableBinding>>({});
   const [sampleIdx, setSampleIdx] = useState(0);
   const [name, setName] = useState('');
@@ -112,7 +155,9 @@ export function NewCampaignPage() {
     enabled: !!tenantId && !!listId,
   });
 
-  const tenant = tenants.data?.find((t) => t.id === tenantId);
+  const tenant = isCustomer
+    ? ownTenant && { id: ownTenant.tenantId, name: ownTenant.tenantName }
+    : tenants.data?.find((t) => t.id === tenantId);
   const assetPhones = connectedPhones(assets.data);
   const phones = useMemo(() => {
     if (capacity.data?.phoneNumbers.length) {
@@ -137,14 +182,27 @@ export function NewCampaignPage() {
         verifiedName: p.verifiedName,
       }));
   }, [capacity.data, assetPhones]);
-  const phone = phones.find((p) => p.id === phoneId);
+  const selected = phones.filter((p) => phoneIds.includes(p.id));
+  const phone = selected[0];
   const list = lists.data?.find((l) => l.id === listId);
   const approved = (templates.data ?? []).filter(
     (t) => t.status === 'APPROVED' && (!phone?.wabaId || t.wabaId === phone.wabaId),
   );
   const template = approved.find((t) => t.id === templateId);
+  const templateB = abOn ? approved.find((t) => t.id === templateBId) : undefined;
   const body = template ? templateBody(template) : '';
-  const vars = positionalVariables(body);
+  const vars = [
+    ...new Set([
+      ...positionalVariables(body),
+      ...(templateB ? positionalVariables(templateBody(templateB)) : []),
+    ]),
+  ].sort((x, y) => Number(x) - Number(y));
+  const capErrors = Object.fromEntries(
+    phoneIds
+      .filter((id) => (caps[id] ?? '').trim() && !posInt(caps[id] ?? ''))
+      .map((id) => [id, 'Use um número inteiro maior que zero']),
+  );
+  const pErrors = paceErrors(pace);
   const attrKeys = useMemo(
     () => [...new Set((members.data ?? []).flatMap((m) => Object.keys(m.attributes ?? {})))].sort(),
     [members.data],
@@ -157,21 +215,25 @@ export function NewCampaignPage() {
 
   // seleção automática quando só há uma opção
   useEffect(() => {
-    if (!phoneId && phones.length === 1 && phones[0]) setPhoneId(phones[0].id);
-  }, [phones, phoneId]);
+    if (!phoneIds.length && phones.length === 1 && phones[0]) setPhoneIds([phones[0].id]);
+  }, [phones, phoneIds.length]);
   // padrão das variáveis: {{1}} = nome (se a lista tiver nomes), as demais em branco
   useEffect(() => {
     if (!template) return;
     setBindings((prev) => {
       const next: Record<string, VariableBinding> = {};
-      for (const v of positionalVariables(templateBody(template))) {
+      const all = new Set([
+        ...positionalVariables(templateBody(template)),
+        ...(templateB ? positionalVariables(templateBody(templateB)) : []),
+      ]);
+      for (const v of all) {
         next[v] =
           prev[v] ??
           (v === '1' && withName.length ? { source: 'name' } : { source: 'fixed', value: '' });
       }
       return next;
     });
-  }, [template, withName.length]);
+  }, [template, templateB, withName.length]);
   useEffect(() => {
     if (template && list && !name) {
       setName(
@@ -186,8 +248,19 @@ export function NewCampaignPage() {
         name: name.trim(),
         listId,
         templateId,
-        phoneNumberId: phoneId,
+        phoneNumbers: phoneIds.map((id) => ({
+          phoneNumberId: id,
+          cap: phoneIds.length > 1 ? posInt(caps[id] ?? '') : null,
+        })),
         variables: bindings,
+        templateBId: templateB ? templateB.id : null,
+        abSplit: templateB ? abSplit : null,
+        scheduledAt: pace.when === 'schedule' ? new Date(pace.scheduledAt).toISOString() : null,
+        batchSize: pace.waves ? posInt(pace.batchSize) : null,
+        batchIntervalMinutes: pace.waves ? posInt(pace.batchInterval) : null,
+        dailyCap: posInt(pace.dailyCap),
+        windowStartHour: pace.window ? pace.windowStart : null,
+        windowEndHour: pace.window ? pace.windowEnd : null,
       });
       try {
         await api.post<Campaign>(`${tenantPath(tenantId)}/campaigns/${c.id}/start`);
@@ -214,19 +287,21 @@ export function NewCampaignPage() {
       }
       title="Novo disparo"
       description={
-        tenant ? `Cliente: ${tenant.name}` : 'Siga os passos. Você revisa tudo antes de enviar.'
+        tenant && !isCustomer
+          ? `Cliente: ${tenant.name}`
+          : 'Siga os passos. Você revisa tudo antes de enviar.'
       }
     />
   );
 
-  if (tenants.isPending)
+  if (!isCustomer && tenants.isPending)
     return (
       <>
         {header}
         <Loading />
       </>
     );
-  if (tenants.error)
+  if (!isCustomer && tenants.error)
     return (
       <>
         {header}
@@ -236,20 +311,23 @@ export function NewCampaignPage() {
 
   const changeTenant = (id: string) => {
     setTenantId(id);
-    setPhoneId('');
+    setPhoneIds([]);
+    setCaps({});
     setListId('');
     setTemplateId('');
+    setTemplateBId('');
+    setAbOn(false);
     setBindings({});
   };
 
   return (
     <div className="mx-auto max-w-3xl">
       {header}
-      <Steps steps={STEPS} current={step} />
+      <Steps steps={isCustomer ? STEPS.slice(1) : STEPS} current={isCustomer ? step - 1 : step} />
 
       {step === 0 && (
         <Card title="Para qual cliente é o disparo?">
-          {tenants.data.length === 0 ? (
+          {!tenants.data?.length ? (
             <EmptyState
               title="Nenhum cliente cadastrado"
               action={
@@ -267,7 +345,7 @@ export function NewCampaignPage() {
                   onChange={(e) => changeTenant(e.target.value)}
                 >
                   <option value="">Escolha o cliente…</option>
-                  {tenants.data
+                  {(tenants.data ?? [])
                     .filter((t) => t.status !== 'offboarded')
                     .map((t) => (
                       <option key={t.id} value={t.id} disabled={t.status === 'paused'}>
@@ -286,7 +364,10 @@ export function NewCampaignPage() {
       )}
 
       {step === 1 && (
-        <Card title="Por qual número de WhatsApp enviar?">
+        <Card
+          title="Por quais números de WhatsApp enviar?"
+          description="Com mais de um número, a lista é dividida entre eles. Se um número tiver problema, só ele pausa."
+        >
           {assets.isPending || (capacity.isPending && !capacity.error) ? (
             <Loading />
           ) : isNotFound(capacity.error) && isNotFound(assets.error) ? (
@@ -298,23 +379,69 @@ export function NewCampaignPage() {
               </Link>
             </Alert>
           ) : (
-            <ChoiceCards
-              name="nc-phone"
-              value={phoneId}
-              onChange={setPhoneId}
-              options={phones.map((p) => ({
-                value: p.id,
-                title: (
-                  <span className="flex flex-wrap items-center gap-2">
-                    {p.display}
-                    <StatusBadge label={qualityRating(p.quality)} />
-                  </span>
-                ),
-                description: p.verifiedName ?? undefined,
-              }))}
-            />
+            <div className="grid gap-2">
+              {phones.map((p) => {
+                const on = phoneIds.includes(p.id);
+                const blocked = p.quality === 'RED';
+                return (
+                  <div
+                    key={p.id}
+                    className={`rounded-xl border p-3.5 ${on ? 'border-accent bg-accent-soft' : 'border-line bg-surface'}`}
+                  >
+                    <Checkbox
+                      id={`nc-phone-${p.id}`}
+                      checked={on}
+                      onChange={(v) =>
+                        setPhoneIds((ids) => (v ? [...ids, p.id] : ids.filter((x) => x !== p.id)))
+                      }
+                      label={
+                        <span className="flex flex-wrap items-center gap-2 font-medium">
+                          {p.display}
+                          <StatusBadge label={qualityRating(p.quality)} />
+                        </span>
+                      }
+                      description={
+                        blocked
+                          ? 'Qualidade baixa: evite usar este número até ela melhorar.'
+                          : (p.verifiedName ?? undefined)
+                      }
+                    />
+                    {on && phoneIds.length > 1 && (
+                      <div className="mt-3 pl-8">
+                        <Field
+                          label="Máximo de mensagens por este número"
+                          optional
+                          htmlFor={`nc-cap-${p.id}`}
+                          error={showErrors ? capErrors[p.id] : undefined}
+                        >
+                          <Input
+                            id={`nc-cap-${p.id}`}
+                            inputMode="numeric"
+                            placeholder="Sem máximo"
+                            value={caps[p.id] ?? ''}
+                            onChange={(e) =>
+                              setCaps((c) => ({ ...c, [p.id]: e.target.value.replace(/\D/g, '') }))
+                            }
+                          />
+                        </Field>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
-          <NavButtons onBack={() => setStep(0)} nextDisabled={!phoneId} onNext={() => setStep(2)} />
+          <NavButtons
+            onBack={fixedTenant ? undefined : () => setStep(0)}
+            nextDisabled={!phoneIds.length}
+            onNext={() => {
+              setShowErrors(true);
+              if (!Object.keys(capErrors).length) {
+                setShowErrors(false);
+                setStep(2);
+              }
+            }}
+          />
         </Card>
       )}
 
@@ -405,9 +532,66 @@ export function NewCampaignPage() {
               ))}
             </div>
           )}
+          {template && approved.length > 1 && (
+            <div className="mt-5 space-y-3 rounded-xl border border-line p-3.5">
+              <Checkbox
+                id="nc-ab"
+                checked={abOn}
+                onChange={setAbOn}
+                label="Comparar com outro modelo (teste A/B)"
+                description="Parte da lista recebe cada modelo. O relatório mostra qual teve mais leituras."
+              />
+              {abOn && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Modelo B" htmlFor="nc-template-b">
+                    <Select
+                      id="nc-template-b"
+                      value={templateBId}
+                      onChange={(e) => setTemplateBId(e.target.value)}
+                    >
+                      <option value="">Escolha o modelo B…</option>
+                      {approved
+                        .filter((t) => t.id !== templateId)
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name} ({t.language})
+                          </option>
+                        ))}
+                    </Select>
+                  </Field>
+                  <Field
+                    label={`Divisão: ${abSplit}% modelo A, ${100 - abSplit}% modelo B`}
+                    htmlFor="nc-ab-split"
+                  >
+                    <input
+                      id="nc-ab-split"
+                      type="range"
+                      min={10}
+                      max={90}
+                      step={5}
+                      value={abSplit}
+                      onChange={(e) => setAbSplit(Number(e.target.value))}
+                      className="mt-2 w-full accent-[var(--accent)]"
+                    />
+                  </Field>
+                  {templateB && (
+                    <div className="sm:col-span-2">
+                      <p className="mb-2 text-sm font-medium text-fg">Modelo B</p>
+                      <MessagePreview
+                        header={templateHeader(templateB)}
+                        body={templateBody(templateB)}
+                        footer={templateFooter(templateB)}
+                        buttons={templateButtons(templateB)}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <NavButtons
             onBack={() => setStep(2)}
-            nextDisabled={!template}
+            nextDisabled={!template || (abOn && !templateB)}
             onNext={() => setStep(vars.length ? 4 : 5)}
           />
         </Card>
@@ -518,19 +702,177 @@ export function NewCampaignPage() {
         </Card>
       )}
 
-      {step === 5 && template && list && (
+      {step === 5 && (
+        <Card
+          title="Quando e em que ritmo enviar?"
+          description="Horários no fuso de Brasília. O limite diário da Meta continua valendo por cima disso."
+        >
+          <div className="space-y-5">
+            <ChoiceCards
+              name="nc-when"
+              value={pace.when}
+              onChange={(v) => setPaceField('when', v)}
+              options={[
+                { value: 'now', title: 'Começar agora' },
+                {
+                  value: 'schedule',
+                  title: 'Agendar',
+                  description: 'Começa sozinho no horário escolhido.',
+                },
+              ]}
+            />
+            {pace.when === 'schedule' && (
+              <Field
+                label="Data e hora de início"
+                htmlFor="nc-at"
+                error={showErrors ? pErrors.scheduledAt : undefined}
+              >
+                <Input
+                  id="nc-at"
+                  type="datetime-local"
+                  value={pace.scheduledAt}
+                  min={localInput(new Date())}
+                  onChange={(e) => setPaceField('scheduledAt', e.target.value)}
+                />
+              </Field>
+            )}
+
+            <div className="space-y-3 rounded-xl border border-line p-3.5">
+              <Checkbox
+                id="nc-waves"
+                checked={pace.waves}
+                onChange={(v) => setPaceField('waves', v)}
+                label="Enviar em ondas"
+                description="Manda um lote, espera, manda o próximo. Bom para o atendimento dar conta das respostas."
+              />
+              {pace.waves && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field
+                    label="Mensagens por onda"
+                    htmlFor="nc-batch"
+                    error={showErrors ? pErrors.batchSize : undefined}
+                  >
+                    <Input
+                      id="nc-batch"
+                      inputMode="numeric"
+                      value={pace.batchSize}
+                      onChange={(e) => setPaceField('batchSize', e.target.value.replace(/\D/g, ''))}
+                    />
+                  </Field>
+                  <Field
+                    label="Intervalo entre ondas (minutos)"
+                    htmlFor="nc-interval"
+                    error={showErrors ? pErrors.batchInterval : undefined}
+                  >
+                    <Input
+                      id="nc-interval"
+                      inputMode="numeric"
+                      value={pace.batchInterval}
+                      onChange={(e) =>
+                        setPaceField('batchInterval', e.target.value.replace(/\D/g, ''))
+                      }
+                    />
+                  </Field>
+                </div>
+              )}
+            </div>
+
+            <Field
+              label="Máximo por dia"
+              optional
+              htmlFor="nc-daily"
+              hint="Para espalhar uma lista grande por vários dias."
+              error={showErrors ? pErrors.dailyCap : undefined}
+            >
+              <Input
+                id="nc-daily"
+                inputMode="numeric"
+                placeholder="Sem máximo"
+                value={pace.dailyCap}
+                onChange={(e) => setPaceField('dailyCap', e.target.value.replace(/\D/g, ''))}
+              />
+            </Field>
+
+            <div className="space-y-3 rounded-xl border border-line p-3.5">
+              <Checkbox
+                id="nc-window"
+                checked={pace.window}
+                onChange={(v) => setPaceField('window', v)}
+                label="Enviar só em um horário do dia"
+                description="Fora da janela o disparo espera e continua no dia seguinte."
+              />
+              {pace.window && (
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Das" htmlFor="nc-from">
+                    <Select
+                      id="nc-from"
+                      value={pace.windowStart}
+                      onChange={(e) => setPaceField('windowStart', Number(e.target.value))}
+                    >
+                      {HOURS.slice(0, 24).map((h) => (
+                        <option key={h} value={h}>
+                          {hourLabel(h)}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field
+                    label="Até"
+                    htmlFor="nc-to"
+                    error={showErrors ? pErrors.window : undefined}
+                  >
+                    <Select
+                      id="nc-to"
+                      value={pace.windowEnd}
+                      onChange={(e) => setPaceField('windowEnd', Number(e.target.value))}
+                    >
+                      {HOURS.slice(1).map((h) => (
+                        <option key={h} value={h}>
+                          {hourLabel(h)}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+              )}
+            </div>
+          </div>
+          <NavButtons
+            onBack={() => setStep(vars.length ? 4 : 3)}
+            onNext={() => {
+              setShowErrors(true);
+              if (Object.keys(pErrors).length === 0) {
+                setShowErrors(false);
+                setStep(6);
+              }
+            }}
+          />
+        </Card>
+      )}
+
+      {step === 6 && template && list && (
         <ReviewStep
+          tenantId={tenantId}
           tenantName={tenant?.name ?? ''}
-          phoneDisplay={phone?.display ?? '—'}
+          phones={selected.map((p) => ({
+            id: p.id,
+            display: p.display,
+            cap: posInt(caps[p.id] ?? ''),
+          }))}
+          listId={list.id}
           listName={list.name}
           total={list.size}
           template={template}
+          templateB={templateB}
+          abSplit={abSplit}
+          bindings={bindings}
           preview={renderTemplate(body, values)}
           capacity={capacity.data}
           capacityError={capacity.error}
+          pace={pace}
           name={name}
           setName={setName}
-          onBack={() => setStep(vars.length ? 4 : 3)}
+          onBack={() => setStep(5)}
           onSubmit={() => create.mutate()}
           submitting={create.isPending}
           error={create.error}
@@ -541,14 +883,20 @@ export function NewCampaignPage() {
 }
 
 function ReviewStep(props: {
+  tenantId: string;
   tenantName: string;
-  phoneDisplay: string;
+  phones: { id: string; display: string; cap: number | null }[];
+  listId: string;
   listName: string;
   total: number;
   template: Template;
+  templateB?: Template;
+  abSplit: number;
+  bindings: Record<string, VariableBinding>;
   preview: string;
   capacity?: { limit: number | null; available: number | null; used24h: number };
   capacityError: unknown;
+  pace: Pace;
   name: string;
   setName: (v: string) => void;
   onBack: () => void;
@@ -556,23 +904,69 @@ function ReviewStep(props: {
   submitting: boolean;
   error: unknown;
 }) {
-  const { capacity, total } = props;
+  const { capacity, pace } = props;
+  const { kind } = useAuth();
+  const estimate = useQuery({
+    queryKey: ['campaign-estimate', props.tenantId, props.listId],
+    queryFn: () =>
+      api.get<CampaignEstimate>(`${tenantPath(props.tenantId)}/campaigns/estimate`, {
+        listId: props.listId,
+      }),
+  });
+  const total = estimate.data?.audience ?? props.total;
   const days =
     capacity && capacity.limit !== null && capacity.available !== null
       ? daysNeeded(total, capacity.available, capacity.limit)
       : capacity
         ? 1 // limite ilimitado
         : undefined;
+  const est = estimate.data;
+  const short = est && est.costMillis !== null && !est.enough;
+  const walletPath =
+    kind === 'customer' ? '/cobranca' : `/admin/clientes/${props.tenantId}/cobranca`;
+  const scheduled = pace.when === 'schedule';
   return (
     <div className="space-y-6">
       <Card title="Revise antes de disparar">
         <DefinitionList
           items={[
-            ['Cliente', props.tenantName],
-            ['Número de envio', props.phoneDisplay],
+            ['Empresa', props.tenantName],
+            [
+              props.phones.length > 1 ? 'Números de envio' : 'Número de envio',
+              <span key="p" className="block space-y-0.5">
+                {props.phones.map((p) => (
+                  <span key={p.id} className="block">
+                    {p.display}
+                    {p.cap ? ` (até ${formatNumber(p.cap)})` : ''}
+                  </span>
+                ))}
+              </span>,
+            ],
             ['Lista', props.listName],
-            ['Contatos na lista', formatNumber(total)],
-            ['Modelo', props.template.name],
+            [
+              'Vão receber',
+              estimate.isPending
+                ? 'Calculando…'
+                : `${plural(total, 'contato')}${total < props.total ? ` (de ${formatNumber(props.total)}; os demais pediram para sair ou são inválidos)` : ''}`,
+            ],
+            [
+              'Modelo',
+              props.templateB
+                ? `A: ${props.template.name} (${props.abSplit}%) · B: ${props.templateB.name} (${100 - props.abSplit}%)`
+                : props.template.name,
+            ],
+            ['Ritmo', paceSummary(pace)],
+            [
+              'Custo estimado',
+              est
+                ? est.priceMillis === null
+                  ? 'Sem plano ativo'
+                  : est.priceMillis === 0
+                    ? 'Sem cobrança por mensagem'
+                    : `${formatMillis(est.costMillis)} (${formatMillis(est.priceMillis, true)} por mensagem)`
+                : '—',
+            ],
+            ['Saldo da carteira', est ? formatMillis(est.balanceMillis) : '—'],
             [
               'Capacidade disponível hoje',
               capacity
@@ -593,6 +987,19 @@ function ReviewStep(props: {
         </div>
       </Card>
 
+      {est?.reason ? (
+        <Alert tone="warn" title="Não dá para disparar ainda">
+          {est.reason}
+        </Alert>
+      ) : short ? (
+        <Alert tone="warn" title="Saldo insuficiente para este disparo">
+          Faltam {formatMillis((est.costMillis ?? 0) - est.balanceMillis)}. O valor é reservado no
+          início e o que não for enviado volta para a carteira.{' '}
+          <Link className="font-medium underline" to={walletPath}>
+            Ver carteira
+          </Link>
+        </Alert>
+      ) : null}
       {capacity && capacity.available !== null && total > capacity.available && (
         <Alert tone="warn" title="Este envio vai levar mais de um dia">
           A lista tem {formatNumber(total)} contatos e hoje dá para enviar{' '}
@@ -603,6 +1010,13 @@ function ReviewStep(props: {
       {props.capacityError && !isNotFound(props.capacityError) ? (
         <ErrorAlert error={props.capacityError} />
       ) : null}
+
+      <TestSend
+        tenantId={props.tenantId}
+        phoneNumberId={props.phones[0]?.id ?? ''}
+        templates={props.templateB ? [props.template, props.templateB] : [props.template]}
+        bindings={props.bindings}
+      />
 
       <Card>
         <div className="space-y-4">
@@ -619,21 +1033,98 @@ function ReviewStep(props: {
             <Button
               size="lg"
               loading={props.submitting}
-              disabled={!props.name.trim()}
+              disabled={!props.name.trim() || !!est?.reason || !!short}
               onClick={props.onSubmit}
             >
-              Disparar agora para {plural(total, 'contato')}
+              {scheduled
+                ? `Agendar para ${formatDateTime(new Date(pace.scheduledAt).toISOString())}`
+                : `Disparar agora para ${plural(total, 'contato')}`}
             </Button>
             <Button size="lg" variant="ghost" onClick={props.onBack}>
               Voltar
             </Button>
           </div>
           <p className="text-xs text-muted">
-            Contatos que pediram para sair são pulados automaticamente. Você pode pausar a qualquer
-            momento.
+            Contatos que pediram para sair são pulados automaticamente. Você pode pausar ou
+            finalizar a qualquer momento; o que não for enviado volta para a carteira.
           </p>
         </div>
       </Card>
     </div>
+  );
+}
+
+/** Manda o modelo para o WhatsApp do próprio usuário, para conferir como chega. */
+function TestSend(props: {
+  tenantId: string;
+  phoneNumberId: string;
+  templates: Template[];
+  bindings: Record<string, VariableBinding>;
+}) {
+  const [to, setTo] = useState('');
+  const [which, setWhich] = useState(props.templates[0]?.id ?? '');
+  const send = useMutation({
+    mutationFn: () =>
+      api.post<{ to: string; costMillis: number }>(`${tenantPath(props.tenantId)}/messages/test`, {
+        phoneNumberId: props.phoneNumberId,
+        templateId: which,
+        to,
+        variables: props.bindings,
+      }),
+  });
+  return (
+    <Card
+      title="Enviar um teste"
+      description="Receba a mensagem no seu WhatsApp antes de disparar. Até 10 testes por hora; cada um conta como uma mensagem."
+    >
+      <form
+        className="flex flex-col gap-3 sm:flex-row sm:items-end"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send.mutate();
+        }}
+      >
+        <div className="flex-1">
+          <Field label="Seu WhatsApp" htmlFor="nc-test-to">
+            <Input
+              id="nc-test-to"
+              inputMode="tel"
+              placeholder="(11) 98888-7777"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+            />
+          </Field>
+        </div>
+        {props.templates.length > 1 && (
+          <div className="sm:w-48">
+            <Field label="Modelo" htmlFor="nc-test-tpl">
+              <Select id="nc-test-tpl" value={which} onChange={(e) => setWhich(e.target.value)}>
+                {props.templates.map((t, i) => (
+                  <option key={t.id} value={t.id}>
+                    {i === 0 ? 'A' : 'B'}: {t.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+        )}
+        <Button
+          type="submit"
+          variant="secondary"
+          loading={send.isPending}
+          disabled={to.replace(/\D/g, '').length < 10}
+        >
+          Enviar teste
+        </Button>
+      </form>
+      <div className="mt-3" aria-live="polite">
+        {send.error ? <ErrorAlert error={send.error} /> : null}
+        {send.data && (
+          <Alert tone="ok" title="Teste enviado">
+            Confira o WhatsApp {formatMaskedPhone(send.data.to)} em alguns segundos.
+          </Alert>
+        )}
+      </div>
+    </Card>
   );
 }

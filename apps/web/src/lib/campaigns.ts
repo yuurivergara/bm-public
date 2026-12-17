@@ -16,19 +16,27 @@ export function deliveredOrRead(c: CampaignCounts): number {
   return c.delivered + c.read;
 }
 
-export const isActive = (s: CampaignStatus) => s === 'running';
+export const isActive = (s: CampaignStatus) => s === 'running' || s === 'scheduled';
 export const isFinished = (s: CampaignStatus) =>
   s === 'completed' || s === 'cancelled' || s === 'failed';
 
+export type CampaignAction = 'start' | 'pause' | 'resume' | 'finish' | 'retry-uncertain' | 'cancel';
+
 /** Ações permitidas por status (os botões só aparecem quando fazem sentido). */
-export function allowedActions(s: CampaignStatus): ('start' | 'pause' | 'resume' | 'cancel')[] {
+export function allowedActions(s: CampaignStatus, uncertain = 0): CampaignAction[] {
   switch (s) {
     case 'draft':
       return ['start', 'cancel'];
-    case 'running':
+    case 'scheduled':
       return ['pause', 'cancel'];
+    case 'running':
+      return ['pause', 'finish', 'cancel'];
     case 'paused':
-      return ['resume', 'cancel'];
+      return uncertain > 0
+        ? ['resume', 'retry-uncertain', 'finish', 'cancel']
+        : ['resume', 'finish', 'cancel'];
+    case 'completed':
+      return uncertain > 0 ? ['retry-uncertain'] : [];
     default:
       return [];
   }
