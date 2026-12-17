@@ -144,6 +144,9 @@ importers:
       '@bm/meta-client':
         specifier: workspace:*
         version: link:../../packages/meta-client
+      '@fastify/multipart':
+        specifier: 10.1.7
+        version: 10.1.7
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
