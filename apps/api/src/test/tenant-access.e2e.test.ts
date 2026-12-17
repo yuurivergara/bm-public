@@ -5,6 +5,7 @@ import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { ModulesContainer } from '@nestjs/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CUSTOMER_ALLOWED, IS_PUBLIC, TENANT_PARAM } from '../auth/decorators';
+import { SessionService } from '../auth/session.service';
 import { type CustomerAccount, createHarness, type Harness } from './harness';
 
 let h: Harness;
@@ -181,9 +182,7 @@ describe('papéis de membro', () => {
       values ('visual@exemplo.com', 'Visual', 'x', '\\x00', 'customer', 'viewer', now()) returning id`;
     await h.admin`insert into tenant_members (tenant_id, user_id, role) values (${ana.tenantId}, ${u?.id ?? ''}, 'viewer')`;
     // a sessão resolve as empresas a cada requisição: basta uma sessão nova desse usuário
-    const session = await h.app
-      .get((await import('../auth/session.service')).SessionService)
-      .create(u?.id ?? '', {});
+    const session = await h.app.get(SessionService).create(u?.id ?? '', {});
     const res = await h.app.inject({
       method: 'POST',
       url: `/api/v1/tenants/${ana.tenantId}/campaigns/${randomUUID()}/start`,

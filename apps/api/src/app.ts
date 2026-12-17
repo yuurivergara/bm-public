@@ -11,6 +11,8 @@ import { APP_FILTER, APP_GUARD, NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { AccountsController } from './accounts/accounts.controller';
 import { AccountsService } from './accounts/accounts.service';
+import { ApprovalsController, CompanyProfileController } from './approvals/approvals.controller';
+import { ApprovalsService } from './approvals/approvals.service';
 import { AssetsController } from './assets/assets.controller';
 import { AssetsService } from './assets/assets.service';
 import { MetaPoller } from './assets/meta-poller.service';
@@ -77,6 +79,8 @@ class AppModule {
         HealthController,
         AuthController,
         AccountsController,
+        CompanyProfileController,
+        ApprovalsController,
         UsersController,
         TenantsController,
         AssetsController,
@@ -93,6 +97,7 @@ class AppModule {
         SessionService,
         AuthService,
         AccountsService,
+        ApprovalsService,
         MailService,
         UsersService,
         TenantsService,
