@@ -96,9 +96,11 @@ nova é responsiva (sem rolagem horizontal em 390/768/1440) e ganha teste e2e co
   (lançados pelo admin até o gateway, D-19), projetos, site Vendra em `/`, painel em `/app` (área do cliente e
   área admin), limite por IP só na API. Migration 0009. 305 testes + 51 e2e. Roadmap §7 "F0".
   Acompanhamento com prints: artifact "Vendra: acompanhamento".
-- ⏳ Próximo: F1 disparo completo (ondas/agendamento/relatórios, débito da carteira, reenvio de `uncertain`),
-  números pré-verificados. Provedor de números:
-  parecer em `docs/11-provedores-de-numeros.md` (Twilio fixo +55 com código por voz).
+- ✅ F1 Disparo completo (17/12, branch `feat/vendra-f1`): vários números por operação e por cliente (limite `numbers`
+  do plano, D-24), saúde/etiquetas, rampa de limite, agendamento/ondas/janela, A/B, carteira no disparo (reserva e
+  acerto), relatórios + CSV, modelos com mídia/botão URL/cupom (docs/10 §12.1), conexão reserva com troca automática,
+  compra de número pelo cliente (D-25). Migrations 0010–0013. 219 testes da API + 69 e2e. Roadmap §7 "F1".
+- ⏳ Próximo: F2 caixa de entrada. Provedor de números: parecer em `docs/11-provedores-de-numeros.md`.
 - 🟡 Infra (D-16/D-16a/D-16b): staging no ar em https://bm.179-197-76-7.sslip.io (VPS BMS, `/opt/bm-platform`,
   projeto compose `bm-platform`, com meta-sim). Deploy oficial: Actions → GHCR → `ssh deploy@… "deploy <sha>"`
   (comando forçado `deploy/bm-deploy.sh`); ponte manual `deploy/vps-deploy.sh`; teste ponta a ponta

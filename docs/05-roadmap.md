@@ -248,4 +248,27 @@ decisões D-17…D-28 (docs/00). Acompanhamento com prints: página "Vendra: aco
 **Testes atuais:** 305 unitários/integração (181 API, 33 painel, 31 shared, 28 meta-client, 13 meta-sim, 13 banco, 4 ui,
 2 site) + 51 de interface (17 cenários × 3 tamanhos de tela).
 
-**Próximo:** F1 — disparo completo (ondas/agendamento, relatórios, débito da carteira por mensagem, reenvio de `uncertain`).
+### F1 — Disparo completo ✅ (17/12/2026)
+
+Plano `docs/superpowers/plans/2026-12-17-f1-disparo-completo.md`. Migrations 0010–0013. Acompanhamento com prints:
+página "Vendra: acompanhamento" (itens f1-01…f1-11).
+
+| Item | Status | Observações |
+|---|---|---|
+| Vários números (D-24) | ✅ | Operação com vários números e teto por número; se um cai, só ele pausa. Limite `numbers` do plano no lugar de D-13 |
+| Saúde dos números | ✅ | Status, qualidade, envios 24 h, fila, alertas e etiquetas; mensagem de teste (10/h, cobrada) |
+| Rampa de limite | ✅ | Tier atual, uso 24 h, próximo nível e passos oficiais (verificação ou 2 mil únicos em 30 dias; depois metade do limite em 7 dias) |
+| Agendamento e ondas | ✅ | Agendar, N a cada M minutos, teto por dia, janela de horário |
+| A/B | ✅ | Modelo B com divisão 10–90%; relatório compara e recomenda |
+| Carteira no disparo | ✅ | Estimativa, reserva ao iniciar, acerto ao finalizar; bloqueio sem saldo |
+| Ações | ✅ | Pausar, retomar, finalizar, reenviar `uncertain` (com aviso de duplicidade), cancelar |
+| Relatórios | ✅ | Funil, falhas, por número, por dia, A/B, recomendações e CSV (lotes de 5 mil, proteção contra fórmula) |
+| Modelos ricos | ✅ | Mídia no cabeçalho por link, botão URL com variável, copiar cupom (docs/10 §12.1). ⚠️ a validar: carrossel, oferta por tempo limitado, variável no cabeçalho de texto, criação de modelo com mídia pelo painel |
+| Conexão reserva | ✅ | Outro token do cliente para a mesma WABA; troca automática sem pausar (`waba.failover`) |
+| Compra de número (D-25) | ✅ | Cliente compra do estoque pelo painel; 1ª mensalidade da carteira; um número em ativação por vez. Compra no provedor segue com a equipe. Mensalidade recorrente → F6 |
+
+**Testes atuais:** 219 da API, 39 do painel, 31 shared, 28 meta-client, 13 meta-sim, 13 banco, 4 ui, 2 site + 69 de
+interface (23 cenários × 3 tamanhos de tela). Instabilidade conhecida: raramente a suíte `api.e2e.test.ts` é pulada numa
+rodada da API inteira (passa isolada e em rodadas seguidas; causa ainda não reproduzida).
+
+**Próximo:** F2 — caixa de entrada (conversas, janela de 24 h, mídia, tempo real; atribuição, notas e respostas rápidas).
