@@ -4,6 +4,8 @@ import { Layout } from './components/Layout';
 import { EmptyState, Loading } from './components/ui';
 import { AuthProvider, useAuth } from './lib/auth';
 import type { Permission } from './lib/types';
+import { ApprovalsPage } from './pages/admin/Approvals';
+import { PlansPage } from './pages/admin/Plans';
 import { ForgotPasswordPage } from './pages/auth/ForgotPassword';
 import { LoginPage } from './pages/auth/Login';
 import { ResetPasswordPage } from './pages/auth/ResetPassword';
@@ -166,6 +168,22 @@ function Panel() {
               element={
                 <RequirePermission permission="numbers.manage">
                   <NumbersPage />
+                </RequirePermission>
+              }
+            />
+            <Route
+              path="aprovacoes"
+              element={
+                <RequirePermission permission="platform.approvals">
+                  <ApprovalsPage />
+                </RequirePermission>
+              }
+            />
+            <Route
+              path="planos"
+              element={
+                <RequirePermission permission="platform.billing">
+                  <PlansPage />
                 </RequirePermission>
               }
             />

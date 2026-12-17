@@ -18,6 +18,7 @@ import {
   IconPhone,
   IconSend,
   IconShield,
+  IconTag,
   IconTemplate,
   IconUsers,
   IconWallet,
@@ -55,6 +56,14 @@ const PLATFORM_NAV: NavItem[] = [
     permission: 'numbers.manage',
     primary: true,
   },
+  {
+    to: '/admin/aprovacoes',
+    label: 'Aprovações',
+    icon: <IconShield />,
+    permission: 'platform.approvals',
+    primary: true,
+  },
+  { to: '/admin/planos', label: 'Planos', icon: <IconTag />, permission: 'platform.billing' },
   { to: '/admin/usuarios', label: 'Usuários', icon: <IconUsers />, permission: 'users.manage' },
 ];
 

@@ -47,3 +47,16 @@ describe('formatMillis', () => {
     expect(formatMillis(null)).toBe('—');
   });
 });
+
+describe('parseReais', () => {
+  it('lê reais digitados', async () => {
+    const { parseReais } = await import('./format');
+    expect(parseReais('12,50')).toBe(12_500);
+    expect(parseReais('R$ 1.234,5')).toBe(1_234_500);
+    expect(parseReais('0,085')).toBe(85);
+    expect(parseReais('-20')).toBe(-20_000);
+    expect(parseReais('- R$ 3,00')).toBe(-3_000);
+    expect(parseReais('abc')).toBeNull();
+    expect(parseReais('')).toBeNull();
+  });
+});

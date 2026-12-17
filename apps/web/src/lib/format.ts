@@ -82,3 +82,14 @@ export function formatMillis(millis: number | null | undefined, precise = false)
     .format(millis / 1000)
     .replace(/ /g, ' ');
 }
+
+/** "12,50", "R$ 1.234,5" ou "-20" (reais digitados) → milésimos. null se não for um valor. */
+export function parseReais(input: string): number | null {
+  const clean = input
+    .trim()
+    .replace(/^(-?)\s*R\$\s*/i, '$1')
+    .replace(/\./g, '')
+    .replace(',', '.');
+  if (!/^-?\d+(\.\d{1,3})?$/.test(clean)) return null;
+  return Math.round(Number(clean) * 1000);
+}
