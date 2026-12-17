@@ -12,6 +12,7 @@ const V = 'm10 11 4.6 9.2a.6.6 0 0 0 1.07 0L20.2 11';
 /** Logo. Decorativo por padrão; passe `title` quando estiver sozinho (sem o nome ao lado). */
 export function BrandMark({ size = 28, title }: { size?: number; title?: string }) {
   return (
+    // biome-ignore lint/a11y/noSvgWithoutTitle: o <title> só existe quando o logo não é decorativo
     <svg
       width={size}
       height={size}

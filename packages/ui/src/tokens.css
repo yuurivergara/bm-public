@@ -120,6 +120,7 @@ body {
   color: var(--on-accent);
 }
 
+/* biome-ignore-start lint/complexity/noImportantStyles: preferência de acessibilidade precisa vencer qualquer animação */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -130,3 +131,4 @@ body {
     scroll-behavior: auto !important;
   }
 }
+/* biome-ignore-end lint/complexity/noImportantStyles: fim do bloco de movimento reduzido */
