@@ -13,15 +13,54 @@ const variable = z
   })
   .strict();
 
+const hour = z.number().int().min(0).max(23);
 const createSchema = z
   .object({
     name: z.string().trim().min(1).max(200),
     listId: z.string().uuid(),
     templateId: z.string().uuid(),
-    phoneNumberId: z.string().uuid(),
+    phoneNumberId: z.string().uuid().optional(),
+    phoneNumbers: z
+      .array(
+        z
+          .object({
+            phoneNumberId: z.string().uuid(),
+            cap: z.number().int().min(1).max(10_000_000).nullish(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(20)
+      .optional(),
     variables: z.record(z.string().regex(/^[A-Za-z0-9_]{1,64}$/), variable).default({}),
+    templateBId: z.string().uuid().nullish(),
+    abSplit: z.number().int().min(1).max(99).nullish(),
+    scheduledAt: z.coerce.date().nullish(),
+    batchSize: z.number().int().min(1).max(1_000_000).nullish(),
+    batchIntervalMinutes: z.number().int().min(1).max(10_080).nullish(),
+    dailyCap: z.number().int().min(1).max(10_000_000).nullish(),
+    windowStartHour: hour.nullish(),
+    windowEndHour: z.number().int().min(1).max(24).nullish(),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.phoneNumberId || v.phoneNumbers?.length, {
+    message: 'Escolha ao menos um número',
+    path: ['phoneNumbers'],
+  })
+  .refine((v) => !v.batchSize === !v.batchIntervalMinutes, {
+    message: 'Informe o tamanho do lote e o intervalo juntos',
+    path: ['batchIntervalMinutes'],
+  })
+  .refine(
+    (v) =>
+      (v.windowStartHour == null) === (v.windowEndHour == null) &&
+      (v.windowStartHour == null || v.windowStartHour !== (v.windowEndHour as number) % 24),
+    { message: 'Informe início e fim da janela (diferentes)', path: ['windowEndHour'] },
+  )
+  .refine((v) => !v.scheduledAt || v.scheduledAt.getTime() > Date.now() - 60_000, {
+    message: 'O horário agendado já passou',
+    path: ['scheduledAt'],
+  });
 
 const recipientsQuery = z
   .object({
@@ -66,6 +105,15 @@ export class CampaignsController {
     @Ctx() ctx: RequestContext,
   ) {
     return this.campaigns.create(tenantId, body, ctx);
+  }
+
+  @Get('campaigns/estimate')
+  @RequirePermission('campaigns.read')
+  estimate(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Query('listId', ParseUUIDPipe) listId: string,
+  ) {
+    return this.campaigns.estimate(tenantId, listId);
   }
 
   @Get('campaigns/:campaignId')
@@ -138,6 +186,28 @@ export class CampaignsController {
     @Ctx() ctx: RequestContext,
   ) {
     return this.campaigns.cancel(tenantId, campaignId, ctx);
+  }
+
+  @Post('campaigns/:campaignId/finish')
+  @HttpCode(200)
+  @RequirePermission('campaigns.write')
+  finish(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('campaignId', ParseUUIDPipe) campaignId: string,
+    @Ctx() ctx: RequestContext,
+  ) {
+    return this.campaigns.finish(tenantId, campaignId, ctx);
+  }
+
+  @Post('campaigns/:campaignId/retry-uncertain')
+  @HttpCode(200)
+  @RequirePermission('campaigns.write')
+  retryUncertain(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('campaignId', ParseUUIDPipe) campaignId: string,
+    @Ctx() ctx: RequestContext,
+  ) {
+    return this.campaigns.retryUncertain(tenantId, campaignId, ctx);
   }
 
   @Get('capacity')

@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -239,6 +240,7 @@ export const phoneNumbers = pgTable('phone_numbers', {
   qualityRating: text('quality_rating'),
   messagingLimitTier: text('messaging_limit_tier'),
   throughputLevel: text('throughput_level'),
+  tags: text('tags').array().notNull().default(sql`'{}'::text[]`),
   codeVerificationStatus: text('code_verification_status'),
   metaStatus: text('meta_status'),
   status: text('status').$type<PhoneStatus>().notNull().default('pending'),
@@ -604,7 +606,14 @@ export const suppressions = pgTable(
 
 // ------------------------------------------------------------------ S5 campanhas (0006)
 
-export type CampaignStatus = 'draft' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed';
+export type CampaignStatus =
+  | 'draft'
+  | 'scheduled'
+  | 'running'
+  | 'paused'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
 export type RecipientStatus =
   | 'pending'
   | 'sending'
@@ -644,12 +653,49 @@ export const campaigns = pgTable('campaigns', {
   pauseReason: text('pause_reason'),
   variables: jsonb('variables').$type<Record<string, CampaignVariable>>().notNull().default({}),
   audienceSize: integer('audience_size'),
+  scheduledAt: ts('scheduled_at'),
+  batchSize: integer('batch_size'),
+  batchIntervalMinutes: integer('batch_interval_minutes'),
+  dailyCap: integer('daily_cap'),
+  windowStartHour: smallint('window_start_hour'),
+  windowEndHour: smallint('window_end_hour'),
+  templateBId: uuid('template_b_id').references(() => messageTemplates.id),
+  abSplit: smallint('ab_split'),
+  messagePriceMillis: integer('message_price_millis').notNull().default(0),
+  reservedMillis: bigint('reserved_millis', { mode: 'number' }).notNull().default(0),
+  chargedCount: integer('charged_count').notNull().default(0),
   createdBy: uuid('created_by').references(() => users.id),
   startedAt: ts('started_at'),
   completedAt: ts('completed_at'),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
+
+export type CampaignNumberStatus = 'active' | 'paused';
+
+/** Números de uma operação (D-24), com o modelo resolvido na WABA de cada um. */
+export const campaignNumbers = pgTable(
+  'campaign_numbers',
+  {
+    campaignId: uuid('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    phoneNumberId: uuid('phone_number_id')
+      .notNull()
+      .references(() => phoneNumbers.id),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    templateId: uuid('template_id')
+      .notNull()
+      .references(() => messageTemplates.id),
+    templateBId: uuid('template_b_id').references(() => messageTemplates.id),
+    cap: integer('cap'),
+    status: text('status').$type<CampaignNumberStatus>().notNull().default('active'),
+    pauseReason: text('pause_reason'),
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.phoneNumberId] })],
+);
 
 export const campaignDispatch = pgTable('campaign_dispatch', {
   campaignId: uuid('campaign_id')
@@ -682,6 +728,9 @@ export const campaignRecipients = pgTable('campaign_recipients', {
   deliveredAt: ts('delivered_at'),
   readAt: ts('read_at'),
   failedAt: ts('failed_at'),
+  phoneNumberId: uuid('phone_number_id').references(() => phoneNumbers.id),
+  variant: text('variant').$type<'a' | 'b'>().notNull().default('a'),
+  repliedAt: ts('replied_at'),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
 
