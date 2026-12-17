@@ -95,8 +95,11 @@ export class ContactsController {
 
   @Get('lists')
   @RequirePermission('contacts.read')
-  lists(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
-    return this.contacts.lists(tenantId);
+  lists(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Query('projectId', new ParseUUIDPipe({ optional: true })) projectId?: string,
+  ) {
+    return this.contacts.lists(tenantId, projectId);
   }
 
   @Get('lists/:listId')

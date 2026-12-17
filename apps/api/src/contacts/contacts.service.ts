@@ -28,10 +28,15 @@ export class ContactsService {
     private readonly audit: AuditService,
   ) {}
 
-  async lists(tenantId: string) {
+  async lists(tenantId: string, projectId?: string) {
     await this.requireTenant(tenantId);
     const rows = await withTenant(this.handle.db, tenantId, (tx) =>
-      tx.select().from(contactLists).orderBy(desc(contactLists.createdAt)).limit(200),
+      tx
+        .select()
+        .from(contactLists)
+        .where(projectId ? eq(contactLists.projectId, projectId) : undefined)
+        .orderBy(desc(contactLists.createdAt))
+        .limit(200),
     );
     return { data: rows.map(({ tenantId: _t, ...r }) => r) };
   }

@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
 } from '@nestjs/common';
 import { z } from 'zod';
 import { RequirePermission } from '../auth/decorators';
@@ -73,8 +74,11 @@ export class TemplatesController {
 
   @Get()
   @RequirePermission('templates.read')
-  list(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
-    return this.templates.list(tenantId);
+  list(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Query('projectId', new ParseUUIDPipe({ optional: true })) projectId?: string,
+  ) {
+    return this.templates.list(tenantId, projectId);
   }
 
   @Post()

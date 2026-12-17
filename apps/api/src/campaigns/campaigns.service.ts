@@ -103,10 +103,13 @@ export class CampaignsService {
 
   // ------------------------------------------------------------------ leitura
 
-  async list(tenantId: string) {
+  async list(tenantId: string, projectId?: string) {
     await this.requireTenant(tenantId);
     return withTenant(this.handle.db, tenantId, async (tx) => {
-      const rows = await this.baseQuery(tx).orderBy(desc(campaigns.createdAt)).limit(200);
+      const rows = await this.baseQuery(tx)
+        .where(projectId ? eq(campaigns.projectId, projectId) : undefined)
+        .orderBy(desc(campaigns.createdAt))
+        .limit(200);
       const counts = await this.counts(tx, null);
       return { data: rows.map((r) => this.view(r, counts.get(r.id))) };
     });
@@ -442,6 +445,7 @@ export class CampaignsService {
         displayPhone: phoneNumbers.displayPhoneNumber,
         variables: campaigns.variables,
         audienceSize: campaigns.audienceSize,
+        projectId: campaigns.projectId,
         createdAt: campaigns.createdAt,
         startedAt: campaigns.startedAt,
         finishedAt: campaigns.completedAt,

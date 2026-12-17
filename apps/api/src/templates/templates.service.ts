@@ -64,12 +64,13 @@ export class TemplatesService {
     private readonly audit: AuditService,
   ) {}
 
-  async list(tenantId: string) {
+  async list(tenantId: string, projectId?: string) {
     await this.requireTenant(tenantId);
     const rows = await withTenant(this.handle.db, tenantId, (tx) =>
       tx
         .select()
         .from(messageTemplates)
+        .where(projectId ? eq(messageTemplates.projectId, projectId) : undefined)
         .orderBy(asc(messageTemplates.name), asc(messageTemplates.language)),
     );
     return { data: rows.map(view) };

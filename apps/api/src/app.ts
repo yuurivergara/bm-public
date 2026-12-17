@@ -46,6 +46,8 @@ import { TwilioService } from './numbers/twilio.service';
 import { TwilioVoiceController } from './numbers/twilio-voice.controller';
 import { ConnectController, OnboardingLinksController } from './onboarding/onboarding.controller';
 import { OnboardingService } from './onboarding/onboarding.service';
+import { ProjectsController } from './projects/projects.controller';
+import { ProjectsService } from './projects/projects.service';
 import { TEMPLATE_WEBHOOK_HANDLERS } from './templates/template-handlers';
 import { TemplatesController } from './templates/templates.controller';
 import { TemplatesService } from './templates/templates.service';
@@ -90,6 +92,7 @@ class AppModule {
         PublicPlansController,
         PlatformBillingController,
         TenantBillingController,
+        ProjectsController,
         UsersController,
         TenantsController,
         AssetsController,
@@ -108,6 +111,7 @@ class AppModule {
         AccountsService,
         ApprovalsService,
         BillingService,
+        ProjectsService,
         MailService,
         UsersService,
         TenantsService,
