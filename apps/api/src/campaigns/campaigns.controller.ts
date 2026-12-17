@@ -19,7 +19,7 @@ import { CampaignReportService } from './campaign-report.service';
 import { CampaignsService } from './campaigns.service';
 import { PhoneToolsService } from './phone-tools.service';
 
-const variable = z
+export const variable = z
   .object({
     source: z.enum(['name', 'attribute', 'fixed']),
     value: z.string().trim().max(1024).optional(),
@@ -28,7 +28,7 @@ const variable = z
   .strict();
 
 /** Mídia do cabeçalho, fim do link dos botões e cupom (f1-07). */
-const templateParams = z
+export const templateParams = z
   .object({
     headerMediaLink: z
       .string()

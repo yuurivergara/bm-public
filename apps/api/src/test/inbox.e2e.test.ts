@@ -1,5 +1,6 @@
 import { createMetaSim, type MetaSim } from '@bm/meta-sim';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SessionService } from '../auth/session.service';
 import { InboxEvents } from '../inbox/inbox-events.service';
 import { MediaWorker } from '../inbox/media-worker.service';
 import { WebhookProcessor } from '../webhooks/webhook-processor.service';
@@ -363,5 +364,341 @@ describe('mídia recebida (download e entrega)', () => {
     ).json().id as string;
     const r = await get(id, other);
     expect(r.statusCode).toBe(404);
+  });
+});
+
+describe('API da caixa', () => {
+  const api = (
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    url: string,
+    payload?: unknown,
+    cookie = owner,
+  ) =>
+    h.app.inject({
+      method,
+      url: `/api/v1/tenants/${tenantId}/inbox${url}`,
+      headers: { cookie },
+      payload: payload as object,
+    });
+  const convOf = async (from: string) => (await convs({ phone: from }))[0] as Conv;
+  const fresh = async (text = 'oi', name = 'Cliente') => {
+    const from = newPhone();
+    await inbound({ from, name, text });
+    return { from, conv: await convOf(from) };
+  };
+  let agent: { id: string; cookie: string };
+  let ownerId: string;
+  let tplId: string;
+
+  beforeAll(async () => {
+    const [u] = await h.admin<{ id: string }[]>`
+      insert into users (email, name, password_hash, totp_secret_enc, kind, role, email_verified_at)
+      values ('atendente@caixa.test', 'Atendente', 'x', '\\x00', 'customer', 'viewer', now()) returning id`;
+    await h.admin`insert into tenant_members (tenant_id, user_id, role) values (${tenantId}, ${u?.id as string}, 'agent')`;
+    const s = await h.app.get(SessionService).create(u?.id as string, {});
+    agent = { id: u?.id as string, cookie: `bm_sid=${s.token}` };
+    ownerId = (
+      await h.app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { cookie: owner } })
+    ).json().user.id;
+    const [w] = await h.admin<
+      { id: string }[]
+    >`select id from whatsapp_accounts where tenant_id = ${tenantId}`;
+    const t = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/tenants/${tenantId}/templates`,
+      headers: { cookie: owner },
+      payload: {
+        wabaId: w?.id,
+        name: 'novidade',
+        language: 'pt_BR',
+        category: 'MARKETING',
+        components: [
+          { type: 'BODY', text: 'Oi! Temos novidades na loja.' },
+          { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Não quero receber' }] },
+        ],
+      },
+    });
+    expect(t.statusCode, t.body).toBe(201);
+    const [row] = await h.admin<{ meta: string }[]>`
+      select meta_template_id as meta from message_templates where id = ${t.json().id}`;
+    await sim.app.inject({
+      method: 'POST',
+      url: `/_sim/templates/${row?.meta}/review`,
+      payload: { event: 'APPROVED' },
+    });
+    const sync = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/tenants/${tenantId}/templates/sync`,
+      headers: { cookie: owner },
+      payload: {},
+    });
+    expect(sync.statusCode, sync.body).toBe(200);
+    tplId = t.json().id;
+  });
+
+  it('lista com filtros, busca e janela de atendimento', async () => {
+    const { conv } = await fresh('quero comprar', 'Zélia Quintana');
+    const all = (await api('GET', '/conversations?filter=all')).json();
+    const item = all.data.find((c: { id: string }) => c.id === conv.id);
+    expect(item).toMatchObject({ profileName: 'Zélia Quintana', unreadCount: 1, status: 'open' });
+    expect(new Date(item.windowEndsAt).getTime()).toBeGreaterThan(Date.now() + 23 * 3600_000);
+    expect(item.phoneNumber.displayPhone).toBeTruthy();
+    const q = (await api('GET', '/conversations?filter=all&q=quintana')).json();
+    expect(q.data.map((c: { id: string }) => c.id)).toEqual([conv.id]);
+    const un = (await api('GET', '/conversations?filter=unassigned')).json();
+    expect(un.data.some((c: { id: string }) => c.id === conv.id)).toBe(true);
+    expect(
+      (await api('PUT', `/conversations/${conv.id}/assignee`, { userId: ownerId })).statusCode,
+    ).toBe(200);
+    const mine = (await api('GET', '/conversations?filter=mine')).json();
+    expect(mine.data.map((c: { id: string }) => c.id)).toContain(conv.id);
+    expect(mine.data[0].assignee.name).toBeTruthy();
+    const summary = (await api('GET', '/summary')).json();
+    expect(summary.unread).toBeGreaterThanOrEqual(1);
+    expect(summary.mine).toBeGreaterThanOrEqual(1);
+  });
+
+  it('responde texto dentro da janela (com citação) e marca como lida', async () => {
+    const { from, conv } = await fresh('tem tamanho M?');
+    const [last] = await msgs(conv.id);
+    const r = await api('POST', `/conversations/${conv.id}/messages`, {
+      type: 'text',
+      text: 'Tem sim!',
+      replyTo: last?.id,
+    });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json()).toMatchObject({ direction: 'out', status: 'accepted', body: 'Tem sim!' });
+    const sent = [...sim.state.serviceMessages.values()].find((m) => m.wamid === r.json().wamid);
+    expect(sent).toMatchObject({ to: from, type: 'text', replyTo: last?.wamid });
+    const read = await api('POST', `/conversations/${conv.id}/read`);
+    expect(read.statusCode).toBe(200);
+    expect((await convOf(from)).unread_count).toBe(0);
+    const page = (await api('GET', `/conversations/${conv.id}/messages`)).json();
+    expect(page.data.map((m: { body: string }) => m.body)).toEqual(['tem tamanho M?', 'Tem sim!']);
+  });
+
+  it('contato só com BSUID: responde em recipient', async () => {
+    const userId = `BR.only${newPhone()}`;
+    await inbound({ userId, noPhone: true, text: 'oi' });
+    const [c] = await convs({ user: userId });
+    const r = await api('POST', `/conversations/${c?.id}/messages`, { type: 'text', text: 'Olá' });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(sim.state.serviceMessages.get(r.json().wamid)?.to).toBe(userId);
+  });
+
+  it('janela fechada: 409 para texto; corrida com a Meta (131047) grava a falha', async () => {
+    const { conv } = await fresh();
+    await h.admin`update conversations set last_inbound_at = now() - interval '25 hours' where id = ${conv.id}`;
+    const r = await api('POST', `/conversations/${conv.id}/messages`, { type: 'text', text: 'oi' });
+    expect(r.statusCode).toBe(409);
+    expect(r.json().code).toBe('window_closed');
+
+    // o banco acha que a janela está aberta, mas a Meta não recebeu nada desse contato
+    const from = newPhone();
+    const [pn] = await h.admin<
+      { id: string }[]
+    >`select id from phone_numbers where meta_phone_number_id = ${IDS.pn}`;
+    const [c2] = await h.admin<{ id: string }[]>`
+      insert into conversations (tenant_id, phone_number_id, wa_phone, last_inbound_at)
+      values (${tenantId}, ${pn?.id as string}, ${from}, now()) returning id`;
+    const race = await api('POST', `/conversations/${c2?.id}/messages`, {
+      type: 'text',
+      text: 'oi',
+    });
+    expect(race.statusCode, race.body).toBe(201);
+    expect(race.json()).toMatchObject({
+      status: 'failed',
+      errorCode: 131047,
+      errorMessage: 'A janela de 24 h fechou: envie um modelo',
+    });
+    const after = (await api('GET', '/conversations?filter=all')).json();
+    const item = after.data.find((c: { id: string }) => c.id === c2?.id);
+    expect(new Date(item.windowEndsAt).getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('envia imagem por multipart: sobe a mídia e manda pelo id', async () => {
+    const { conv } = await fresh();
+    const boundary = '----caixa';
+    const body = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="caption"\r\n\r\nSegue a foto\r\n` +
+          `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="foto.png"\r\nContent-Type: image/png\r\n\r\n`,
+      ),
+      Buffer.from('PNGDATA'),
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    const r = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/tenants/${tenantId}/inbox/conversations/${conv.id}/messages`,
+      headers: { cookie: owner, 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: body,
+    });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json()).toMatchObject({ type: 'image', body: 'Segue a foto', status: 'accepted' });
+    expect(r.json().media).toMatchObject({ status: 'stored', mime: 'image/png' });
+    const sent = sim.state.serviceMessages.get(r.json().wamid);
+    const id = (sent?.content as { id?: string } | undefined)?.id as string;
+    expect(sim.state.media.get(id)?.data.toString()).toBe('PNGDATA');
+    const file = await h.app.inject({
+      method: 'GET',
+      url: `/api/v1/tenants/${tenantId}/inbox/media/${r.json().media.id}`,
+      headers: { cookie: owner },
+    });
+    expect(file.rawPayload.toString()).toBe('PNGDATA');
+  });
+
+  it('tipo de arquivo não aceito: 422', async () => {
+    const { conv } = await fresh();
+    const boundary = '----caixa2';
+    const r = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/tenants/${tenantId}/inbox/conversations/${conv.id}/messages`,
+      headers: { cookie: owner, 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="x.exe"\r\nContent-Type: application/x-msdownload\r\n\r\nMZ\r\n--${boundary}--\r\n`,
+      ),
+    });
+    expect(r.statusCode).toBe(422);
+    expect(r.json().code).toBe('media_type_not_allowed');
+  });
+
+  it('modelo fora da janela cobra a carteira; contato que saiu não recebe modelo de marketing', async () => {
+    const [plan] = await h.admin<{ id: string }[]>`
+      insert into plans (code, name, message_price_millis) values ('caixa', 'Caixa', 50) returning id`;
+    await h.admin`insert into subscriptions (tenant_id, plan_id, status) values (${tenantId}, ${plan?.id as string}, 'active')
+                  on conflict (tenant_id) do update set plan_id = excluded.plan_id, status = 'active'`;
+    await h.admin`insert into wallet_ledger (tenant_id, kind, amount_millis) values (${tenantId}, 'topup', 1000)`;
+    const balance = async () =>
+      Number(
+        (
+          await h.admin<{ s: string }[]>`
+          select coalesce(sum(amount_millis), 0)::text as s from wallet_ledger where tenant_id = ${tenantId}`
+        )[0]?.s,
+      );
+    const start = await balance();
+    const { conv } = await fresh();
+    await h.admin`update conversations set last_inbound_at = now() - interval '3 days' where id = ${conv.id}`;
+    const r = await api('POST', `/conversations/${conv.id}/messages`, {
+      type: 'template',
+      templateId: tplId,
+      variables: {},
+    });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json()).toMatchObject({ type: 'template', status: 'accepted' });
+    expect(r.json().body).toContain('Temos novidades');
+    expect(await balance()).toBe(start - 50);
+    // texto livre continua grátis
+    const { conv: c2 } = await fresh();
+    await api('POST', `/conversations/${c2.id}/messages`, { type: 'text', text: 'grátis' });
+    expect(await balance()).toBe(start - 50);
+
+    const out = await fresh('sair');
+    const denied = await api('POST', `/conversations/${out.conv.id}/messages`, {
+      type: 'template',
+      templateId: tplId,
+      variables: {},
+    });
+    expect(denied.statusCode).toBe(409);
+    expect(denied.json().code).toBe('contact_suppressed');
+    expect(await balance()).toBe(start - 50);
+    await h.admin`delete from subscriptions where tenant_id = ${tenantId}`;
+  });
+
+  it('atendente pega a conversa para si, mas não atribui a outra pessoa; leitor não responde', async () => {
+    const { conv } = await fresh();
+    const self = await api(
+      'PUT',
+      `/conversations/${conv.id}/assignee`,
+      { userId: agent.id },
+      agent.cookie,
+    );
+    expect(self.statusCode, self.body).toBe(200);
+    const other = await api(
+      'PUT',
+      `/conversations/${conv.id}/assignee`,
+      { userId: ownerId },
+      agent.cookie,
+    );
+    expect(other.statusCode).toBe(403);
+    const reply = await api(
+      'POST',
+      `/conversations/${conv.id}/messages`,
+      { type: 'text', text: 'oi' },
+      agent.cookie,
+    );
+    expect(reply.statusCode, reply.body).toBe(201);
+    const stranger = await api('PUT', `/conversations/${conv.id}/assignee`, {
+      userId: '00000000-0000-4000-8000-000000000000',
+    });
+    expect(stranger.statusCode).toBe(422);
+    const audits =
+      await h.admin`select 1 from audit_logs where action = 'conversation.assign' and entity_id = ${conv.id}`;
+    expect(audits).toHaveLength(1);
+  });
+
+  it('fechar e reabrir; nota interna não sai para a Meta', async () => {
+    const { conv } = await fresh();
+    expect((await api('POST', `/conversations/${conv.id}/close`)).statusCode).toBe(200);
+    const closed = (await api('GET', '/conversations?filter=closed')).json();
+    expect(closed.data.map((c: { id: string }) => c.id)).toContain(conv.id);
+    expect((await api('POST', `/conversations/${conv.id}/reopen`)).statusCode).toBe(200);
+    const before = sim.state.serviceMessages.size;
+    const n = await api('POST', `/conversations/${conv.id}/notes`, { text: 'Cliente VIP' });
+    expect(n.statusCode, n.body).toBe(201);
+    expect(n.json()).toMatchObject({ direction: 'note', type: 'note', body: 'Cliente VIP' });
+    expect(sim.state.serviceMessages.size).toBe(before);
+  });
+
+  it('respostas rápidas: cria, lista, atalho repetido 409, atendente não cria', async () => {
+    const c = await api('POST', '/quick-replies', {
+      shortcut: 'pix',
+      body: 'Nossa chave Pix é loja@pix',
+    });
+    expect(c.statusCode, c.body).toBe(201);
+    const dup = await api('POST', '/quick-replies', { shortcut: 'pix', body: 'outra' });
+    expect(dup.statusCode).toBe(409);
+    expect(dup.json().code).toBe('shortcut_taken');
+    expect(
+      (await api('POST', '/quick-replies', { shortcut: 'x', body: 'y' }, agent.cookie)).statusCode,
+    ).toBe(403);
+    const list = (await api('GET', '/quick-replies', undefined, agent.cookie)).json();
+    expect(list.data.map((q: { shortcut: string }) => q.shortcut)).toContain('pix');
+    const u = await api('PUT', `/quick-replies/${c.json().id}`, {
+      shortcut: 'pix',
+      body: 'Chave: loja@pix',
+    });
+    expect(u.statusCode, u.body).toBe(200);
+    expect((await api('DELETE', `/quick-replies/${c.json().id}`)).statusCode).toBe(200);
+  });
+
+  it('tempo real: o stream recebe o evento de uma mensagem nova', async () => {
+    const base = (await h.app.getUrl()).replace('[::1]', '127.0.0.1');
+    const ctrl = new AbortController();
+    const res = await fetch(`${base}/api/v1/tenants/${tenantId}/inbox/stream`, {
+      headers: { cookie: owner },
+      signal: ctrl.signal,
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    const got = (async () => {
+      let text = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return text;
+        text += Buffer.from(value).toString();
+        if (text.includes('event: conversation')) return text;
+      }
+    })();
+    await new Promise((r) => setTimeout(r, 200));
+    const from = newPhone();
+    await inbound({ from, text: 'tempo real' });
+    const conv = await convOf(from);
+    const text = await Promise.race([
+      got,
+      new Promise<string>((_, rej) => setTimeout(() => rej(new Error('sem evento em 3 s')), 3000)),
+    ]);
+    ctrl.abort();
+    expect(text).toContain(conv.id);
   });
 });
