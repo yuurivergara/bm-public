@@ -84,7 +84,7 @@ export function ContactsTab({ tenantId }: { tenantId: string }) {
   const imports = useImports(tenantId);
   const [viewing, setViewing] = useState<ContactList>();
   const pending = (imports.data ?? []).filter((i) => IN_PROGRESS.has(i.status));
-  const importUrl = `/clientes/${tenantId}/importar`;
+  const importUrl = `/admin/clientes/${tenantId}/importar`;
 
   return (
     <div className="space-y-6">
@@ -151,7 +151,7 @@ export function ContactsTab({ tenantId }: { tenantId: string }) {
                 can('campaigns.write') && l.size > 0 ? (
                   <Link
                     className="text-sm font-medium text-accent hover:underline"
-                    to={`/disparos/novo?cliente=${tenantId}&lista=${l.id}`}
+                    to={`/admin/disparos/novo?cliente=${tenantId}&lista=${l.id}`}
                   >
                     Disparar para esta lista
                   </Link>

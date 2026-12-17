@@ -13,7 +13,7 @@ export function CampaignTable({ rows, showTenant }: { rows: CampaignRow[]; showT
     <DataTable
       rows={rows}
       rowKey={(c) => c.id}
-      onRowClick={(c) => navigate(`/disparos/${c.tenantId}/${c.id}`)}
+      onRowClick={(c) => navigate(`/admin/disparos/${c.tenantId}/${c.id}`)}
       rowLabel={(c) => `Abrir disparo ${c.name}`}
       columns={[
         { key: 'name', header: 'Disparo', render: (c) => c.name },

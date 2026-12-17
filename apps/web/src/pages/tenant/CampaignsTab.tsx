@@ -11,7 +11,7 @@ export function TenantCampaignsTab({ tenantId }: { tenantId: string }) {
   const { can } = useAuth();
   const campaigns = useCampaigns(tenantId);
   const newLink = can('campaigns.write') && (
-    <Link className={buttonClass('primary')} to={`/disparos/novo?cliente=${tenantId}`}>
+    <Link className={buttonClass('primary')} to={`/admin/disparos/novo?cliente=${tenantId}`}>
       <IconPlus className="size-4" /> Novo disparo
     </Link>
   );

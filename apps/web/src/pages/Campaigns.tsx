@@ -29,7 +29,7 @@ export function CampaignsPage() {
   });
 
   const newLink = can('campaigns.write') && (
-    <Link className={buttonClass('primary')} to="/disparos/novo">
+    <Link className={buttonClass('primary')} to="/admin/disparos/novo">
       <IconPlus className="size-4" /> Novo disparo
     </Link>
   );
@@ -84,7 +84,7 @@ export function CampaignsPage() {
           title="Cadastre um cliente primeiro"
           description="Os disparos são feitos sempre em nome de um cliente, com o WhatsApp dele."
           action={
-            <Link className={buttonClass('primary', 'lg')} to="/clientes">
+            <Link className={buttonClass('primary', 'lg')} to="/admin/clientes">
               Ir para Clientes
             </Link>
           }

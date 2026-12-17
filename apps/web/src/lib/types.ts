@@ -11,9 +11,25 @@ export interface User {
   lastLoginAt?: string | null;
 }
 
+export type ApprovalStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
+export type MemberRole = 'owner' | 'admin' | 'agent' | 'viewer';
+
+/** Empresa de um usuário de cliente (com as permissões dele nela). */
+export interface Membership {
+  tenantId: string;
+  role: MemberRole;
+  tenantName: string;
+  approvalStatus: ApprovalStatus;
+  tenantStatus: TenantStatus;
+  permissions: Permission[];
+}
+
 export interface Me {
   user: User;
+  kind: 'platform' | 'customer';
+  /** Permissões da equipe da plataforma (vazio para cliente: veja memberships). */
   permissions: Permission[];
+  memberships: Membership[];
 }
 
 export interface LoginResponse {

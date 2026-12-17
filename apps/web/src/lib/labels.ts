@@ -215,3 +215,18 @@ export const connectionMethod = (m: string) =>
     : m === 'partner_share'
       ? 'por token'
       : 'manual';
+
+/** Análise da empresa antes do primeiro disparo (D-20). */
+export const APPROVAL_LABELS: Record<import('./types').ApprovalStatus, Label> = {
+  draft: { text: 'Cadastro incompleto', tone: 'neutral', hint: 'Envie os dados da empresa' },
+  submitted: { text: 'Em análise', tone: 'warn', hint: 'A equipe Vendra está conferindo os dados' },
+  approved: { text: 'Aprovada', tone: 'ok', hint: 'Disparos liberados' },
+  rejected: { text: 'Precisa de ajuste', tone: 'danger', hint: 'Veja o motivo e envie de novo' },
+};
+
+export const MEMBER_ROLE_LABELS: Record<import('./types').MemberRole, string> = {
+  owner: 'Dono da conta',
+  admin: 'Administrador',
+  agent: 'Atendente',
+  viewer: 'Somente leitura',
+};

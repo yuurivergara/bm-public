@@ -192,7 +192,7 @@ export function NewCampaignPage() {
     },
     onSuccess: ({ campaign, startError }) => {
       qc.invalidateQueries({ queryKey: keys.campaigns(tenantId) });
-      navigate(`/disparos/${tenantId}/${campaign.id}`, { state: { startError } });
+      navigate(`/admin/disparos/${tenantId}/${campaign.id}`, { state: { startError } });
     },
   });
 
@@ -200,7 +200,7 @@ export function NewCampaignPage() {
     <PageHeader
       back={
         <Link
-          to="/disparos"
+          to="/admin/disparos"
           className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
         >
           <IconBack className="size-4" /> Disparos
@@ -247,7 +247,7 @@ export function NewCampaignPage() {
             <EmptyState
               title="Nenhum cliente cadastrado"
               action={
-                <Link className={buttonClass()} to="/clientes">
+                <Link className={buttonClass()} to="/admin/clientes">
                   Cadastrar cliente
                 </Link>
               }
@@ -287,7 +287,7 @@ export function NewCampaignPage() {
             <CampaignsUnavailable />
           ) : phones.length === 0 ? (
             <Alert tone="warn" title="Este cliente ainda não tem número de WhatsApp conectado">
-              <Link className="font-medium underline" to={`/clientes/${tenantId}/whatsapp`}>
+              <Link className="font-medium underline" to={`/admin/clientes/${tenantId}/whatsapp`}>
                 Conectar o WhatsApp do cliente
               </Link>
             </Alert>
@@ -323,7 +323,7 @@ export function NewCampaignPage() {
               title="Nenhuma lista com contatos"
               description="Importe uma planilha para este cliente primeiro."
               action={
-                <Link className={buttonClass()} to={`/clientes/${tenantId}/importar`}>
+                <Link className={buttonClass()} to={`/admin/clientes/${tenantId}/importar`}>
                   Importar planilha
                 </Link>
               }
@@ -363,7 +363,7 @@ export function NewCampaignPage() {
               title="Nenhum modelo aprovado"
               description="Crie um modelo e aguarde a aprovação da Meta (ou sincronize se já foi aprovado)."
               action={
-                <Link className={buttonClass()} to={`/clientes/${tenantId}/modelos`}>
+                <Link className={buttonClass()} to={`/admin/clientes/${tenantId}/modelos`}>
                   Ver modelos do cliente
                 </Link>
               }

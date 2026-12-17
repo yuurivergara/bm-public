@@ -139,7 +139,7 @@ function ImportProgress({
     mutationFn: () => api.del(path),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.imports(tenantId) });
-      navigate(`/clientes/${tenantId}/contatos`);
+      navigate(`/admin/clientes/${tenantId}/contatos`);
     },
   });
   const d = imp.data;
@@ -224,14 +224,14 @@ function ImportProgress({
               {d.listId && (
                 <Link
                   className={buttonClass('primary', 'lg')}
-                  to={`/disparos/novo?cliente=${tenantId}&lista=${d.listId}`}
+                  to={`/admin/disparos/novo?cliente=${tenantId}&lista=${d.listId}`}
                 >
                   Fazer um disparo com esta lista
                 </Link>
               )}
               <Link
                 className={buttonClass('secondary', 'lg')}
-                to={`/clientes/${tenantId}/contatos`}
+                to={`/admin/clientes/${tenantId}/contatos`}
               >
                 Ver listas
               </Link>
@@ -382,7 +382,7 @@ export function ImportWizardPage() {
 
   const back = (
     <Link
-      to={`/clientes/${tenantId}/contatos`}
+      to={`/admin/clientes/${tenantId}/contatos`}
       className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
     >
       <IconBack className="size-4" /> {tenant.data.name}

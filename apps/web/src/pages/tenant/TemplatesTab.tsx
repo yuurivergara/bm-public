@@ -98,7 +98,7 @@ function TemplateForm({ tenantId, onDone }: { tenantId: string; onDone: () => vo
     return (
       <Alert tone="warn" title="Conecte o WhatsApp do cliente primeiro">
         O modelo é criado na conta do WhatsApp do cliente.{' '}
-        <Link className="font-medium underline" to={`/clientes/${tenantId}/whatsapp`}>
+        <Link className="font-medium underline" to={`/admin/clientes/${tenantId}/whatsapp`}>
           Ir para Conexão WhatsApp
         </Link>
       </Alert>

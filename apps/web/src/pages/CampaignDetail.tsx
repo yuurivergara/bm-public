@@ -189,7 +189,7 @@ export function CampaignDetailPage() {
 
   const back = (
     <Link
-      to="/disparos"
+      to="/admin/disparos"
       className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
     >
       <IconBack className="size-4" /> Disparos

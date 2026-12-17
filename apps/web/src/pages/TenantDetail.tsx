@@ -39,7 +39,7 @@ export function TenantDetailPage() {
       <PageHeader
         back={
           <Link
-            to="/clientes"
+            to="/admin/clientes"
             className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
           >
             <IconBack className="size-4" /> Clientes
@@ -63,7 +63,7 @@ export function TenantDetailPage() {
             <li key={x.slug}>
               <NavLink
                 end
-                to={`/clientes/${tenantId}${x.slug ? `/${x.slug}` : ''}`}
+                to={`/admin/clientes/${tenantId}${x.slug ? `/${x.slug}` : ''}`}
                 className={cx(
                   '-mb-px block border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap',
                   current?.slug === x.slug
