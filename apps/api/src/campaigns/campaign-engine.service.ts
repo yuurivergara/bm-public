@@ -18,7 +18,12 @@ import { DB, KEY_PROVIDER, META_CLIENT } from '../core/tokens';
 import { settleCampaign } from './campaign-billing';
 import { CampaignsService, effectiveLimit } from './campaigns.service';
 import { pace, TIME_ZONE } from './pacing';
-import { analyzeTemplate, resolveParams, type TemplateAnalysis } from './render';
+import {
+  analyzeTemplate,
+  resolveParams,
+  type TemplateAnalysis,
+  type TemplateParams,
+} from './render';
 
 const { sql } = orm;
 
@@ -58,6 +63,7 @@ interface Ctx {
   appSecret?: string;
   templates: { a: Tpl; b?: Tpl };
   variables: Record<string, CampaignVariable>;
+  templateParams: TemplateParams;
 }
 
 interface Claimed {
@@ -372,6 +378,7 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
       const [c] = [
         ...(await tx.execute<{
           variables: Record<string, CampaignVariable>;
+          template_params: TemplateParams;
           meta_phone_number_id: string;
           display_phone: string | null;
           phone_status: string | null;
@@ -394,7 +401,7 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
           b_format: string | null;
           b_category: string | null;
         }>(sql`
-          select c.variables, p.meta_phone_number_id, p.display_phone_number as display_phone,
+          select c.variables, c.template_params, p.meta_phone_number_id, p.display_phone_number as display_phone,
                  p.status as phone_status, w.portfolio_id,
                  bp.messaging_limit_tier as tier, bp.messaging_limit_value as limit_value,
                  mc.access_token_enc as token_enc, mc.app_secret_enc, mc.status as conn_status,
@@ -467,6 +474,7 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
               : undefined,
         },
         variables: c.variables,
+        templateParams: c.template_params ?? {},
       };
     });
   }
@@ -566,10 +574,12 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
   /** Envia um destinatário e grava o resultado. Devolve o que deve parar (se algo). */
   private async sendOne(ctx: Ctx, r: Claimed): Promise<Halt> {
     const tpl = r.variant === 'b' && ctx.templates.b ? ctx.templates.b : ctx.templates.a;
-    const params = resolveParams(tpl.analysis, ctx.variables, {
-      name: r.name,
-      attributes: r.attributes,
-    });
+    const params = resolveParams(
+      tpl.analysis,
+      ctx.variables,
+      { name: r.name, attributes: r.attributes },
+      ctx.templateParams,
+    );
     if (!params.ok) {
       await this.finish(ctx, r, { status: 'skipped', errorMessage: params.reason });
       return false;
@@ -581,6 +591,8 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
         name: tpl.name,
         language: tpl.language,
         bodyParameters: params.params,
+        header: params.header,
+        buttons: params.buttons,
       });
     } catch (err) {
       return this.onError(ctx, r, err);

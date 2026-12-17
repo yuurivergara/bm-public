@@ -27,6 +27,21 @@ const variable = z
   })
   .strict();
 
+/** Mídia do cabeçalho, fim do link dos botões e cupom (f1-07). */
+const templateParams = z
+  .object({
+    headerMediaLink: z
+      .string()
+      .trim()
+      .url()
+      .max(2000)
+      .refine((u) => u.startsWith('https://'), 'Use um link https')
+      .optional(),
+    buttonUrl: z.record(z.string().regex(/^\d$/), variable).optional(),
+    couponCode: z.string().trim().min(1).max(20).optional(),
+  })
+  .strict();
+
 const hour = z.number().int().min(0).max(23);
 const createSchema = z
   .object({
@@ -47,6 +62,7 @@ const createSchema = z
       .max(20)
       .optional(),
     variables: z.record(z.string().regex(/^[A-Za-z0-9_]{1,64}$/), variable).default({}),
+    templateParams: templateParams.optional(),
     templateBId: z.string().uuid().nullish(),
     abSplit: z.number().int().min(1).max(99).nullish(),
     scheduledAt: z.coerce.date().nullish(),
@@ -85,6 +101,7 @@ const testSchema = z
     to: z.string().trim().min(8).max(30),
     name: z.string().trim().max(80).optional(),
     variables: z.record(z.string().regex(/^[A-Za-z0-9_]{1,64}$/), variable).default({}),
+    templateParams: templateParams.optional(),
   })
   .strict();
 

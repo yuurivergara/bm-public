@@ -31,7 +31,13 @@ import {
   walletBalance,
 } from './campaign-billing';
 import { rampOf } from './ramp';
-import { analyzeTemplate, renderBody, resolveValue } from './render';
+import {
+  analyzeTemplate,
+  paramsErrors,
+  renderBody,
+  resolveValue,
+  type TemplateParams,
+} from './render';
 
 const { and, desc, eq, inArray, sql } = orm;
 
@@ -43,6 +49,7 @@ export interface CreateCampaignInput {
   phoneNumberId?: string;
   phoneNumbers?: { phoneNumberId: string; cap?: number | null }[];
   variables: Record<string, CampaignVariable>;
+  templateParams?: TemplateParams;
   /** A/B: modelo B e a % da audiência que recebe B. */
   templateBId?: string | null;
   abSplit?: number | null;
@@ -304,7 +311,7 @@ export class CampaignsService {
         .where(eq(contactLists.id, input.listId));
       if (!list) throw new AppError(HttpStatus.NOT_FOUND, 'list_not_found', 'Lista não encontrada');
       const tplA = await this.template(tx, input.templateId);
-      this.checkTemplate(tplA, input.variables);
+      this.checkTemplate(tplA, input.variables, input.templateParams);
       const tplB = input.templateBId ? await this.template(tx, input.templateBId) : null;
       if (tplB) {
         if (tplB.id === tplA.id) {
@@ -314,7 +321,7 @@ export class CampaignsService {
             'No teste A/B, escolha dois modelos diferentes',
           );
         }
-        this.checkTemplate(tplB, input.variables);
+        this.checkTemplate(tplB, input.variables, input.templateParams);
       }
       const resolved = [];
       for (const n of wanted) {
@@ -336,6 +343,7 @@ export class CampaignsService {
           templateId: first.templateId,
           phoneNumberId: first.phoneNumberId,
           variables: input.variables,
+          templateParams: input.templateParams ?? {},
           audienceSize: list.size,
           templateBId: tplB ? first.templateBId : null,
           abSplit: tplB ? (input.abSplit ?? 50) : null,
@@ -433,8 +441,9 @@ export class CampaignsService {
             'A conexão com a Meta deste cliente não está ativa: reconecte o token',
           );
         }
-        this.checkTemplate(await this.template(tx, n.templateId), c.variables);
-        if (n.templateBId) this.checkTemplate(await this.template(tx, n.templateBId), c.variables);
+        this.checkTemplate(await this.template(tx, n.templateId), c.variables, c.templateParams);
+        if (n.templateBId)
+          this.checkTemplate(await this.template(tx, n.templateBId), c.variables, c.templateParams);
       }
       const price = await messagePrice(tx, tenantId);
       const inserted = await tx.execute(sql`
@@ -561,8 +570,9 @@ export class CampaignsService {
         .from(campaignNumbers)
         .where(eq(campaignNumbers.campaignId, campaignId));
       for (const n of numbers) {
-        this.checkTemplate(await this.template(tx, n.templateId), c.variables);
-        if (n.templateBId) this.checkTemplate(await this.template(tx, n.templateBId), c.variables);
+        this.checkTemplate(await this.template(tx, n.templateId), c.variables, c.templateParams);
+        if (n.templateBId)
+          this.checkTemplate(await this.template(tx, n.templateBId), c.variables, c.templateParams);
       }
       await tx
         .update(campaignNumbers)
@@ -748,6 +758,7 @@ export class CampaignsService {
         phoneNumberId: campaigns.phoneNumberId,
         displayPhone: phoneNumbers.displayPhoneNumber,
         variables: campaigns.variables,
+        templateParams: campaigns.templateParams,
         audienceSize: campaigns.audienceSize,
         projectId: campaigns.projectId,
         templateBId: campaigns.templateBId,
@@ -896,6 +907,7 @@ export class CampaignsService {
   private checkTemplate(
     tpl: typeof messageTemplates.$inferSelect,
     variables: Record<string, CampaignVariable>,
+    params: TemplateParams = {},
   ) {
     if (tpl.status !== 'APPROVED') {
       throw new AppError(
@@ -921,6 +933,15 @@ export class CampaignsService {
         'variables_missing',
         `Preencha as variáveis do modelo: ${missing.map((m) => `{{${m}}}`).join(', ')}`,
         { missing, placeholders: a.placeholders },
+      );
+    }
+    const extra = paramsErrors(a, params);
+    if (Object.keys(extra).length) {
+      throw new AppError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'template_params_missing',
+        `${Object.values(extra)[0]} (modelo "${tpl.name}")`,
+        { fields: extra },
       );
     }
   }

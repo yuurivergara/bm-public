@@ -58,7 +58,7 @@ export interface SimMessage {
   phoneId: string;
   wabaId: string;
   to: string;
-  template: { name: string; language: string; parameters: unknown[] };
+  template: { name: string; language: string; parameters: unknown[]; components?: unknown[] };
   at: string;
 }
 
@@ -661,6 +661,52 @@ export function createMetaSim(opts: MetaSimOptions) {
         code: 132000,
       });
     }
+    // cabeçalho de mídia e botões com parâmetro (aproximação: a Meta responde 132000 quando faltam)
+    const comps = (Array.isArray(tpl.data.components) ? tpl.data.components : []) as {
+      type?: string;
+      format?: string;
+      buttons?: { type?: string; url?: string }[];
+    }[];
+    const sent = b.template.components ?? [];
+    const head = comps.find((c) => String(c.type).toUpperCase() === 'HEADER');
+    const fmt = String(head?.format ?? 'TEXT').toLowerCase();
+    if (head && ['image', 'video', 'document'].includes(fmt)) {
+      const hp = sent.find((c) => String(c.type).toLowerCase() === 'header')?.parameters?.[0] as
+        | Record<string, { link?: string; id?: string } | string>
+        | undefined;
+      const media = hp?.[fmt] as { link?: string; id?: string } | undefined;
+      if (hp?.type !== fmt || !(media?.link || media?.id)) {
+        return graphError(reply, 400, {
+          message: 'Number of parameters does not match the expected number of params',
+          code: 132000,
+        });
+      }
+    }
+    const tplButtons = comps
+      .filter((c) => String(c.type).toUpperCase() === 'BUTTONS')
+      .flatMap((c) => c.buttons ?? []);
+    for (const [i, tb] of tplButtons.entries()) {
+      const type = String(tb.type).toUpperCase();
+      const needs =
+        type === 'URL' && /\{\{/.test(tb.url ?? '')
+          ? 'url'
+          : type === 'COPY_CODE'
+            ? 'copy_code'
+            : null;
+      if (!needs) continue;
+      const sb = sent.find(
+        (c) =>
+          String(c.type).toLowerCase() === 'button' &&
+          (c as { sub_type?: string }).sub_type === needs &&
+          String((c as { index?: unknown }).index) === String(i),
+      );
+      if (!sb?.parameters?.length) {
+        return graphError(reply, 400, {
+          message: 'Number of parameters does not match the expected number of params',
+          code: 132000,
+        });
+      }
+    }
     const wamid = `wamid.${Buffer.from(randomUUID()).toString('base64')}`;
     const msg: SimMessage = {
       wamid,
@@ -671,6 +717,7 @@ export function createMetaSim(opts: MetaSimOptions) {
         name: tpl.data.name as string,
         language: tpl.data.language as string,
         parameters: params,
+        components: sent,
       },
       at: new Date().toISOString(),
     };

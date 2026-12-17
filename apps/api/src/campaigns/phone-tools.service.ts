@@ -9,7 +9,7 @@ import { AuditService } from '../core/audit.service';
 import { DB, KEY_PROVIDER, META_CLIENT } from '../core/tokens';
 import { lockWallet, messagePrice, walletBalance } from './campaign-billing';
 import { effectiveLimit } from './campaigns.service';
-import { analyzeTemplate, resolveParams } from './render';
+import { analyzeTemplate, resolveParams, type TemplateParams } from './render';
 
 const { eq, sql } = orm;
 
@@ -22,6 +22,7 @@ export interface TestMessageInput {
   to: string;
   name?: string;
   variables: Record<string, CampaignVariable>;
+  templateParams?: TemplateParams;
 }
 
 /** Ferramentas por número: saúde, etiquetas e mensagem de teste (F1, f1-01 e f1-05). */
@@ -246,10 +247,12 @@ export class PhoneToolsService {
         analysis.unsupported,
       );
     }
-    const params = resolveParams(analysis, input.variables, {
-      name: input.name?.trim() || 'Teste',
-      attributes: {},
-    });
+    const params = resolveParams(
+      analysis,
+      input.variables,
+      { name: input.name?.trim() || 'Teste', attributes: {} },
+      input.templateParams,
+    );
     if (!params.ok) {
       throw new AppError(HttpStatus.UNPROCESSABLE_ENTITY, 'variables_missing', params.reason);
     }
@@ -262,6 +265,8 @@ export class PhoneToolsService {
           name: data.tpl.name,
           language: data.tpl.language,
           bodyParameters: params.params,
+          header: params.header,
+          buttons: params.buttons,
         }));
     } catch (err) {
       const info = classifyMetaError(err);

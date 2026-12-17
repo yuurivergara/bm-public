@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { createMetaSim, type MetaSim } from '@bm/meta-sim';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CampaignEngine } from '../campaigns/campaign-engine.service';
@@ -18,6 +19,7 @@ let tplA: string;
 let tplB: string;
 let engine: CampaignEngine;
 let webhookUrl: string;
+let simToken: string;
 let firstCampaign: string;
 let firstPhones: string[];
 const IDS = {
@@ -142,6 +144,8 @@ beforeAll(async () => {
     },
     sim.appId,
   );
+  simToken = token;
+
   tenantId = (
     await h.app.inject({
       method: 'POST',
@@ -452,6 +456,106 @@ describe('números, teste, rampa e relatórios', () => {
     );
     expect(lines).toHaveLength(11);
     expect(lines[1]).toMatch(/^5511\d{9};/);
+  });
+});
+
+describe('modelos ricos (f1-07)', () => {
+  it('imagem no cabeçalho, botão de link com variável e cupom chegam à Meta', async () => {
+    const created = await sim.app.inject({
+      method: 'POST',
+      url: `/${META_GRAPH_VERSION}/${IDS.waba}/message_templates?appsecret_proof=${createHmac('sha256', META_APP_SECRET).update(simToken).digest('hex')}`,
+      headers: { authorization: `Bearer ${simToken}` },
+      payload: {
+        name: 'cupom_natal',
+        language: 'pt_BR',
+        category: 'MARKETING',
+        components: [
+          { type: 'HEADER', format: 'IMAGE', example: { header_handle: ['4::aW1n'] } },
+          {
+            type: 'BODY',
+            text: 'Oi {{1}}, seu cupom de Natal chegou.',
+            example: { body_text: [['Ana']] },
+          },
+          {
+            type: 'BUTTONS',
+            buttons: [
+              { type: 'COPY_CODE', example: 'NATAL20' },
+              { type: 'URL', text: 'Comprar', url: 'https://loja.com/p/{{1}}', example: ['tenis'] },
+              { type: 'QUICK_REPLY', text: 'Não quero receber' },
+            ],
+          },
+        ],
+      },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const review = await sim.app.inject({
+      method: 'POST',
+      url: `/_sim/templates/${created.json().id}/review`,
+      payload: { event: 'APPROVED' },
+    });
+    expect(review.statusCode).toBe(200);
+    expect((await api(operator, 'POST', '/templates/sync', {})).statusCode).toBe(200);
+    const [tpl] = await h.admin<{ id: string }[]>`
+      select id from message_templates where tenant_id = ${tenantId} and name = 'cupom_natal'`;
+    const listId = await importList('Cupom', phones(2));
+    const body = {
+      name: 'Cupom de Natal',
+      listId,
+      templateId: tpl?.id,
+      phoneNumbers: [{ phoneNumberId: phoneA }],
+      variables: VARS,
+    };
+    // sem os parâmetros do modelo: recusa dizendo o que falta
+    const missing = await api(operator, 'POST', '/campaigns', body);
+    expect(missing.statusCode).toBe(422);
+    expect(missing.json()).toMatchObject({ code: 'template_params_missing' });
+    expect(Object.keys(missing.json().details.fields).sort()).toEqual([
+      'buttonUrl.1',
+      'couponCode',
+      'headerMediaLink',
+    ]);
+    const bad = await api(operator, 'POST', '/campaigns', {
+      ...body,
+      templateParams: { headerMediaLink: 'http://inseguro.com/a.jpg' },
+    });
+    expect(bad.statusCode).toBe(400);
+
+    const before = sent().length;
+    const c = await api(operator, 'POST', '/campaigns', {
+      ...body,
+      templateParams: {
+        headerMediaLink: 'https://cdn.loja.com/natal.jpg',
+        buttonUrl: { '1': { source: 'fixed', value: 'tênis azul' } },
+        couponCode: 'NATAL20',
+      },
+    });
+    expect(c.statusCode, c.body).toBe(201);
+    expect((await api(operator, 'POST', `/campaigns/${c.json().id}/start`, {})).statusCode).toBe(
+      200,
+    );
+    await run(c.json().id);
+    const msgs = sent().slice(before);
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0]?.template.components).toEqual([
+      {
+        type: 'header',
+        parameters: [{ type: 'image', image: { link: 'https://cdn.loja.com/natal.jpg' } }],
+      },
+      { type: 'body', parameters: [{ type: 'text', text: expect.any(String) }] },
+      {
+        type: 'button',
+        sub_type: 'url',
+        index: '1',
+        parameters: [{ type: 'text', text: 't%C3%AAnis%20azul' }],
+      },
+      {
+        type: 'button',
+        sub_type: 'copy_code',
+        index: '0',
+        parameters: [{ type: 'coupon_code', coupon_code: 'NATAL20' }],
+      },
+    ]);
+    expect((await run(c.json().id)).counts).toMatchObject({ sent: 2, failed: 0 });
   });
 });
 

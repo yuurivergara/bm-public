@@ -633,6 +633,13 @@ export interface CampaignVariable {
   fallback?: string;
 }
 
+/** Parâmetros do disparo além do corpo (f1-07): mídia do cabeçalho, botões de link e cupom. */
+export interface CampaignTemplateParams {
+  headerMediaLink?: string;
+  buttonUrl?: Record<string, CampaignVariable>;
+  couponCode?: string;
+}
+
 export const campaigns = pgTable('campaigns', {
   id: uuid('id').primaryKey().defaultRandom(),
   projectId: uuid('project_id'),
@@ -652,6 +659,7 @@ export const campaigns = pgTable('campaigns', {
   status: text('status').$type<CampaignStatus>().notNull().default('draft'),
   pauseReason: text('pause_reason'),
   variables: jsonb('variables').$type<Record<string, CampaignVariable>>().notNull().default({}),
+  templateParams: jsonb('template_params').$type<CampaignTemplateParams>().notNull().default({}),
   audienceSize: integer('audience_size'),
   scheduledAt: ts('scheduled_at'),
   batchSize: integer('batch_size'),
