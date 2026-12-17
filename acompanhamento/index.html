@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vendra: acompanhamento</title>
+<meta name="claude:search" content="Painel de acompanhamento do desenvolvimento de uma plataforma SaaS de disparo de WhatsApp. Lista as atividades por fase com status pendente, em andamento ou pronta, barras de progresso e prints de validação em celular e desktop que abrem ampliados. Tema escuro com acento laranja, estilo quadro de projeto.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0d0907;--raised:#17110d;--line:#2a201a;--ink:#f6efe9;--soft:#b9aca2;--faint:#7d6f65;--accent:#ff7a2f;--ok:#3ddc97;--warn:#ffc15e;--glow:rgba(255,122,47,.18)}
+:root[data-theme=light]{color-scheme:light;--bg:#fbf7f3;--raised:#fff;--line:#eadfd5;--ink:#1d1410;--soft:#5d4f45;--faint:#8b7c71;--ok:#0f8a5a;--warn:#a86a00;--glow:rgba(255,122,47,.12)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+header{padding:48px 20px 28px;background:radial-gradient(120% 90% at 85% 0%,var(--glow),transparent 60%)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header .wrap{padding:0}
+.brand{display:flex;align-items:center;gap:10px;color:var(--soft);font-weight:600}
+h1{font:700 clamp(30px,5vw,48px)/1.05 Unbounded,Inter,sans-serif;margin:18px 0 10px;letter-spacing:-.01em}
+.lead{color:var(--soft);max-width:66ch;margin:0}
+.top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:28px;align-items:end;margin-top:8px}
+.big{display:flex;gap:28px;flex-wrap:wrap}
+.big div{min-width:110px}
+.big b{display:block;font:700 40px/1 Unbounded,sans-serif}
+.big span{color:var(--soft);font-size:14px}
+.bar{height:10px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:14px}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:99px;transition:width .4s}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-block:1px solid var(--line)}
+nav .wrap{display:flex;gap:8px;overflow-x:auto;padding-block:10px}
+nav button{flex:none;min-height:40px;padding:0 14px;border-radius:99px;border:1px solid var(--line);background:var(--raised);color:var(--soft);font:500 14px Inter,sans-serif;cursor:pointer}
+nav button[aria-pressed=true]{background:var(--accent);color:#1b0a00;border-color:var(--accent)}
+nav button:focus-visible,.shot:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{padding:24px 0 60px}
+section{margin-top:34px}
+.ph{display:flex;justify-content:space-between;gap:16px;align-items:baseline;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:10px}
+h2{font:600 22px/1.2 Unbounded,sans-serif;margin:0}
+.ph small{color:var(--soft);font-size:14px}
+.ph .bar{flex-basis:100%;height:6px;margin-top:6px}
+ul{list-style:none;margin:0;padding:0}
+li.t{display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
+.dot{width:22px;height:22px;border-radius:50%;border:2px solid var(--faint);margin-top:2px;display:grid;place-items:center;font-size:12px;font-weight:700}
+.feito .dot{background:var(--ok);border-color:var(--ok);color:#06140d}
+.andamento .dot{border-color:var(--accent);box-shadow:0 0 0 4px var(--glow)}
+.andamento .dot::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.t h3{margin:0;font:600 16px/1.35 Inter,sans-serif}
+.feito h3{color:var(--soft)}
+.t p{margin:4px 0 0;color:var(--soft);font-size:14px}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;margin-left:6px;vertical-align:2px;background:var(--line);color:var(--soft)}
+.andamento .tag{background:var(--accent);color:#1b0a00}
+.feito .tag{background:color-mix(in srgb,var(--ok) 20%,transparent);color:var(--ok)}
+.shots{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+.shot{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--raised);padding:0;cursor:zoom-in;width:150px;height:110px}
+.shot img{width:100%;height:100%;object-fit:cover;object-position:top;display:block}
+.shot.m{width:70px}
+dialog{border:0;padding:0;background:transparent;max-width:min(96vw,1300px);max-height:94vh}
+dialog::backdrop{background:rgba(0,0,0,.82)}
+dialog img{max-width:100%;max-height:88vh;display:block;border-radius:10px}
+dialog p{color:#fff;text-align:center;margin:8px 0 0;font-size:14px}
+.close{position:fixed;top:12px;right:12px;width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#000;font-size:22px;cursor:pointer}
+.status{color:var(--faint);font-size:13px;margin-top:14px}
+footer{color:var(--faint);font-size:13px;border-top:1px solid var(--line);padding:20px 0 40px}
+@media(max-width:760px){.top{grid-template-columns:1fr}.big b{font-size:32px}}
+@media(prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="brand"><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 7.5A3.5 3.5 0 0 1 7.5 4h10.1a3.5 3.5 0 0 1 2.47 1.03l7.9 7.9a3.5 3.5 0 0 1 0 4.95l-10.1 10.1a3.5 3.5 0 0 1-4.95 0l-7.9-7.9A3.5 3.5 0 0 1 4 17.6Z" fill="#ff7a2f"/><path d="m10 11 4.6 9.2a.6.6 0 0 0 1.07 0L20.2 11" fill="none" stroke="#1b0a00" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Vendra · plataforma de disparo oficial</div>
+  <div class="top">
+    <div>
+      <h1 id="titulo">Acompanhamento do desenvolvimento</h1>
+      <p class="lead">Todas as atividades até a plataforma ficar no nível da Revenue, só com a API oficial. Cada entrega pronta traz o print de validação no celular e no desktop. Clique no print para ampliar.</p>
+    </div>
+    <div>
+      <div class="big"><div><b id="kFeito">–</b><span>prontas</span></div><div><b id="kAnd">–</b><span>em andamento</span></div><div><b id="kPend">–</b><span>pendentes</span></div></div>
+      <div class="bar" aria-hidden="true"><i id="barTotal" style="width:0"></i></div>
+    </div>
+  </div>
+  <p class="status" id="status">Carregando atividades…</p>
+</div></header>
+<nav aria-label="Filtro"><div class="wrap" id="filtros"></div></nav>
+<main><div class="wrap" id="lista"></div></main>
+<footer><div class="wrap">Atualizado pelo Musk a cada entrega. Fonte das tarefas: docs/superpowers/plans e docs/superpowers/specs no repositório bm-public.</div></footer>
+<dialog id="zoom"><button class="close" id="fechar" aria-label="Fechar">×</button><img id="zimg" alt=""><p id="zcap"></p></dialog>
+<script>
+{
+  const FASES = [
+    ['base', 'Base já existente'],
+    ['plan', 'Planejamento'],
+    ['f0', 'F0 · Base SaaS e visual'],
+    ['f1', 'F1 · Disparo completo'],
+    ['f2', 'F2 · Inbox'],
+    ['f3', 'F3 · Automações e CRM'],
+    ['f4', 'F4 · Recuperação de vendas'],
+    ['f5', 'F5 · IA'],
+    ['f6', 'F6 · Cobrança e gateway'],
+  ];
+  const ROT = { feito: 'pronta', andamento: 'em andamento', pendente: 'pendente' };
+  const $ = (i) => document.getElementById(i);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  let itens = [], filtro = 'todas';
+
+  const filtros = [['todas', 'Todas'], ['andamento', 'Em andamento'], ['pendente', 'Pendentes'], ['feito', 'Prontas']];
+  $('filtros').innerHTML = filtros.map(([k, n]) => `<button data-f="${k}" aria-pressed="${k === filtro}">${n}</button>`).join('')
+    + FASES.map(([k, n]) => `<button data-fase="${k}" aria-pressed="false">${esc(n.split(' · ')[0])}</button>`).join('');
+  $('filtros').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.fase) { document.getElementById('fase-' + b.dataset.fase)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); return; }
+    filtro = b.dataset.f;
+    for (const x of $('filtros').querySelectorAll('[data-f]')) x.setAttribute('aria-pressed', x.dataset.f === filtro);
+    render();
+  });
+
+  function render() {
+    const tot = itens.length, c = (s) => itens.filter((i) => i.status === s).length;
+    $('kFeito').textContent = c('feito'); $('kAnd').textContent = c('andamento'); $('kPend').textContent = c('pendente');
+    $('barTotal').style.width = tot ? (c('feito') / tot * 100) + '%' : '0';
+    $('lista').innerHTML = FASES.map(([k, nome]) => {
+      const all = itens.filter((i) => i.fase === k).sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0));
+      const vis = all.filter((i) => filtro === 'todas' || i.status === filtro);
+      if (!all.length) return '';
+      const f = all.filter((i) => i.status === 'feito').length;
+      return `<section id="fase-${k}"><div class="ph"><h2>${esc(nome)}</h2><small>${f} de ${all.length} prontas</small><div class="bar"><i style="width:${f / all.length * 100}%"></i></div></div>
+        <ul>${vis.map((i) => `<li class="t ${esc(i.status)}"><span class="dot" aria-hidden="true">${i.status === 'feito' ? '✓' : ''}</span><div>
+          <h3>${esc(i.titulo)}<span class="tag">${esc(ROT[i.status] || i.status)}</span></h3>
+          ${i.nota ? `<p>${esc(i.nota)}</p>` : ''}
+          ${(i.prints || []).length ? `<div class="shots">${i.prints.map((p) => `<button class="shot${/mobile/.test(p.arquivo) ? ' m' : ''}" data-src="${esc(p.arquivo)}" data-cap="${esc(p.legenda)}" aria-label="Ampliar print: ${esc(p.legenda)}"><img loading="lazy" src="${esc(p.arquivo)}" alt="${esc(p.legenda)}"></button>`).join('')}</div>` : ''}
+        </div></li>`).join('') || '<li class="t"><span></span><p>Nada neste filtro.</p></li>'}</ul></section>`;
+    }).join('');
+  }
+
+  $('lista').addEventListener('click', (e) => {
+    const b = e.target.closest('.shot'); if (!b) return;
+    $('zimg').src = b.dataset.src; $('zimg').alt = b.dataset.cap; $('zcap').textContent = b.dataset.cap;
+    $('zoom').showModal();
+  });
+  $('fechar').addEventListener('click', () => $('zoom').close());
+  $('zoom').addEventListener('click', (e) => { if (e.target === $('zoom')) $('zoom').close(); });
+
+  addEventListener('claude:export', (e) => e.detail.setRows('#lista', itens.map((i) => ({ Fase: (FASES.find((f) => f[0] === i.fase) || [, i.fase])[1], Atividade: i.titulo, Status: ROT[i.status] || i.status, Nota: i.nota || '' }))));
+
+  render();
+  const timer = setTimeout(() => { $('status').textContent = 'Sem conexão com os dados agora. Recarregue em instantes.'; }, 10000);
+  (async () => {
+    let db = null;
+    try { db = window.claude && await window.claude.use('db'); } catch (e) { db = null; }
+    if (!db) { clearTimeout(timer); $('status').textContent = 'Os dados só aparecem dentro do Claude.'; return; }
+    db.collection('atividades').onSnapshot((snap) => {
+      clearTimeout(timer);
+      itens = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const quando = itens.map((i) => i.em).filter(Boolean).sort().pop();
+      $('status').textContent = quando ? 'Última atualização: ' + new Date(quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+      render();
+    }, () => { clearTimeout(timer); $('status').textContent = 'Não foi possível ler as atividades.'; });
+  })();
+}
+</script>
+</body>
+</html>

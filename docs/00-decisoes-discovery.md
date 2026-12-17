@@ -34,6 +34,9 @@
 - Armazenamento de credenciais de contas Facebook (D-05).
 - Uso de contatos de um cliente em campanhas de outro (D-14).
 
+> Em 17/12/2026 o Yuri pediu que os recursos da concorrente Revenue ligados a estes itens ficassem documentados
+> **em aberto** para decisão dele: ver `docs/12-concorrente-revenue.md` §1 (O-01…O-09).
+
 ## Premissas a confirmar
 
 - P-01: Clientes são empresas brasileiras com CNPJ, enviando para destinatários no Brasil.
