@@ -201,6 +201,65 @@ describe('isolamento por cliente (RLS)', () => {
   });
 });
 
+describe('contas SaaS (0009)', () => {
+  it('carteira e créditos são imutáveis para a aplicação (só inserir)', async () => {
+    const { db, close } = createDb(tdb.appUrl, { max: 2 });
+    try {
+      const [t] = await db.insert(tenants).values({ name: 'Carteira' }).returning();
+      if (!t) throw new Error('tenant');
+      await withTenant(db, t.id, (tx) =>
+        tx
+          .insert(schema.walletLedger)
+          .values({ tenantId: t.id, kind: 'topup', amountMillis: 5000 }),
+      );
+      await expect(
+        withTenant(db, t.id, (tx) => tx.update(schema.walletLedger).set({ amountMillis: 1 })),
+      ).rejects.toMatchObject({ cause: { code: '42501' } });
+      await expect(
+        withTenant(db, t.id, (tx) => tx.delete(schema.walletLedger)),
+      ).rejects.toMatchObject({ cause: { code: '42501' } });
+      await expect(
+        withTenant(db, t.id, (tx) => tx.delete(schema.aiCreditLedger)),
+      ).rejects.toMatchObject({ cause: { code: '42501' } });
+    } finally {
+      await close();
+    }
+  });
+
+  it('memberships_of lista as empresas de um usuário sem contexto de tenant', async () => {
+    const { db, close } = createDb(tdb.appUrl, { max: 2 });
+    try {
+      const [a] = await db.insert(tenants).values({ name: 'Empresa do Ana' }).returning();
+      const [b] = await db.insert(tenants).values({ name: 'Outra empresa' }).returning();
+      if (!a || !b) throw new Error('tenants');
+      const [u] = await db
+        .insert(schema.users)
+        .values({
+          email: `ana-${a.id}@exemplo.com`,
+          name: 'Ana',
+          passwordHash: 'x',
+          totpSecretEnc: Buffer.from('x'),
+          kind: 'customer',
+        })
+        .returning();
+      if (!u) throw new Error('user');
+      await withTenant(db, a.id, (tx) =>
+        tx.insert(schema.tenantMembers).values({ tenantId: a.id, userId: u.id, role: 'owner' }),
+      );
+      // sem contexto a tabela fica invisível (RLS)...
+      expect(await db.select().from(schema.tenantMembers)).toEqual([]);
+      // ...mas a função devolve só as empresas desse usuário
+      const rows = await admin`select * from app.memberships_of(${u.id})`;
+      expect(rows.map((r) => [r.tenant_id, r.role, r.tenant_name])).toEqual([
+        [a.id, 'owner', 'Empresa do Ana'],
+      ]);
+      expect(rows.some((r) => r.tenant_id === b.id)).toBe(false);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('drift entre schema Drizzle e banco', () => {
   it('todas as colunas declaradas existem no banco', async () => {
     const dbCols = await admin<{ table_name: string; column_name: string }[]>`

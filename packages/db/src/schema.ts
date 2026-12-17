@@ -48,6 +48,8 @@ export const users = pgTable('users', {
   failedLoginCount: integer('failed_login_count').notNull().default(0),
   lockedUntil: ts('locked_until'),
   lastLoginAt: ts('last_login_at'),
+  kind: text('kind').$type<'platform' | 'customer'>().notNull().default('platform'),
+  emailVerifiedAt: ts('email_verified_at'),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
@@ -92,7 +94,18 @@ export const tenants = pgTable('tenants', {
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   offboardedAt: ts('offboarded_at'),
+  approvalStatus: text('approval_status').$type<ApprovalStatus>().notNull().default('approved'),
+  approvalNote: text('approval_note'),
+  approvedAt: ts('approved_at'),
+  approvedBy: uuid('approved_by'),
+  submittedAt: ts('submitted_at'),
+  website: text('website'),
+  segment: text('segment'),
+  contactsOrigin: text('contacts_origin'),
+  monthlyVolume: text('monthly_volume'),
 });
+
+export type ApprovalStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
 
 export interface WavePolicy {
   firstPct: number;
@@ -211,6 +224,7 @@ export type PhoneStatus = 'pending' | 'connected' | 'flagged' | 'restricted' | '
 
 export const phoneNumbers = pgTable('phone_numbers', {
   id: uuid('id').primaryKey().defaultRandom(),
+  projectId: uuid('project_id'),
   tenantId: uuid('tenant_id')
     .notNull()
     .references(() => tenants.id, { onDelete: 'cascade' }),
@@ -384,6 +398,7 @@ export const messageTemplates = pgTable(
   'message_templates',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id'),
     tenantId: uuid('tenant_id')
       .notNull()
       .references(() => tenants.id, { onDelete: 'cascade' }),
@@ -521,6 +536,7 @@ export const contacts = pgTable(
 
 export const contactLists = pgTable('contact_lists', {
   id: uuid('id').primaryKey().defaultRandom(),
+  projectId: uuid('project_id'),
   tenantId: uuid('tenant_id')
     .notNull()
     .references(() => tenants.id, { onDelete: 'cascade' }),
@@ -610,6 +626,7 @@ export interface CampaignVariable {
 
 export const campaigns = pgTable('campaigns', {
   id: uuid('id').primaryKey().defaultRandom(),
+  projectId: uuid('project_id'),
   tenantId: uuid('tenant_id')
     .notNull()
     .references(() => tenants.id, { onDelete: 'cascade' }),
@@ -697,6 +714,136 @@ export const onboardingLinks = pgTable('onboarding_links', {
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
 
+// --- 0009: SaaS Vendra (membros, projetos, planos, carteira, e-mail) ---
+
+export type MemberRole = 'owner' | 'admin' | 'agent' | 'viewer';
+
+export const tenantMembers = pgTable(
+  'tenant_members',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').$type<MemberRole>().notNull(),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.userId] })],
+);
+
+export const projects = pgTable('projects', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  color: text('color').notNull().default('#ff7a2f'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export interface PlanLimitsJson {
+  numbers?: number;
+  users?: number;
+  contacts?: number;
+  lists?: number;
+  templates?: number;
+  automations?: number;
+  concurrentCampaigns?: number;
+}
+
+export const plans = pgTable('plans', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  code: text('code').notNull().unique(),
+  name: text('name').notNull(),
+  description: text('description'),
+  priceMillis: bigint('price_millis', { mode: 'number' }).notNull().default(0),
+  messagePriceMillis: bigint('message_price_millis', { mode: 'number' }).notNull().default(0),
+  aiCreditsMonthly: integer('ai_credits_monthly').notNull().default(0),
+  limits: jsonb('limits').$type<PlanLimitsJson>().notNull().default({}),
+  public: boolean('public').notNull().default(true),
+  active: boolean('active').notNull().default(true),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export const subscriptions = pgTable('subscriptions', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  planId: uuid('plan_id').references(() => plans.id, { onDelete: 'set null' }),
+  status: text('status')
+    .$type<'trial' | 'active' | 'past_due' | 'cancelled'>()
+    .notNull()
+    .default('trial'),
+  currentPeriodEnd: ts('current_period_end'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export const walletLedger = pgTable('wallet_ledger', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<'topup' | 'debit' | 'reserve' | 'release' | 'adjust'>().notNull(),
+  amountMillis: bigint('amount_millis', { mode: 'number' }).notNull(),
+  campaignId: uuid('campaign_id').references(() => campaigns.id, { onDelete: 'set null' }),
+  note: text('note'),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const aiCreditLedger = pgTable('ai_credit_ledger', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<'grant' | 'usage' | 'adjust' | 'purchase'>().notNull(),
+  amount: integer('amount').notNull(),
+  note: text('note'),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const emailTokens = pgTable('email_tokens', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  purpose: text('purpose').$type<'verify_email' | 'reset_password'>().notNull(),
+  codeHash: bytea('code_hash').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  expiresAt: ts('expires_at').notNull(),
+  usedAt: ts('used_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const recoveryCodes = pgTable('recovery_codes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  codeHash: bytea('code_hash').notNull(),
+  usedAt: ts('used_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const emailOutbox = pgTable('email_outbox', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  toEmail: citext('to_email').notNull(),
+  subject: text('subject').notNull(),
+  bodyText: text('body_text').notNull(),
+  bodyHtml: text('body_html'),
+  status: text('status').$type<'pending' | 'sent' | 'failed'>().notNull().default('pending'),
+  error: text('error'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  sentAt: ts('sent_at'),
+});
+
 export const schema = {
   users,
   userSessions,
@@ -729,4 +876,13 @@ export const schema = {
   campaignRecipients,
   capacityUsage,
   onboardingLinks,
+  tenantMembers,
+  projects,
+  plans,
+  subscriptions,
+  walletLedger,
+  aiCreditLedger,
+  emailTokens,
+  recoveryCodes,
+  emailOutbox,
 };
