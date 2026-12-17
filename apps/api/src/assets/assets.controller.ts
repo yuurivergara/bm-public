@@ -1,9 +1,20 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+} from '@nestjs/common';
 import { z } from 'zod';
 import { RequirePermission } from '../auth/decorators';
 import { ZodPipe } from '../common/http';
 import { Ctx, type RequestContext } from '../common/request-context';
 import { AssetsService } from './assets.service';
+import { StandbyService } from './standby.service';
 
 /** IDs da Meta são numéricos (strings longas). */
 const metaId = z
@@ -36,9 +47,51 @@ const connectSchema = z
     path: ['appSecret'],
   });
 
+const standbySchema = z
+  .object({
+    /** Token reserva (cifrado; nunca devolvido nem logado). */
+    accessToken: z.string().trim().min(20).max(1024),
+    appId: metaId.optional(),
+    appSecret: z
+      .string()
+      .trim()
+      .regex(/^[0-9a-f]{32}$/i, 'App Secret inválido (32 caracteres hexadecimais)')
+      .optional(),
+  })
+  .strict()
+  .refine((v) => !v.appSecret === !v.appId, {
+    message: 'Informe o ID do app e o App Secret juntos',
+    path: ['appSecret'],
+  });
+
 @Controller('tenants/:tenantId/assets')
 export class AssetsController {
-  constructor(private readonly assets: AssetsService) {}
+  constructor(
+    private readonly assets: AssetsService,
+    private readonly standby: StandbyService,
+  ) {}
+
+  /** Conexão reserva da conta do WhatsApp (f1-10). */
+  @Put('wabas/:wabaId/standby')
+  @RequirePermission('assets.write')
+  setStandby(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('wabaId', ParseUUIDPipe) wabaId: string,
+    @Body(new ZodPipe(standbySchema)) body: z.infer<typeof standbySchema>,
+    @Ctx() ctx: RequestContext,
+  ) {
+    return this.standby.set(tenantId, wabaId, body, ctx);
+  }
+
+  @Delete('wabas/:wabaId/standby')
+  @RequirePermission('assets.write')
+  removeStandby(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('wabaId', ParseUUIDPipe) wabaId: string,
+    @Ctx() ctx: RequestContext,
+  ) {
+    return this.standby.remove(tenantId, wabaId, ctx);
+  }
 
   @Get()
   @RequirePermission('assets.read')

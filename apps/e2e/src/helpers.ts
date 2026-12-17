@@ -194,13 +194,11 @@ export async function seedDispatch(tenantId: string, size = 40): Promise<Dispatc
     await s`insert into whatsapp_accounts (tenant_id, portfolio_id, connection_id, meta_waba_id, name)
     values (${tenantId}, ${bp?.id}, ${conn?.id}, ${`waba-${uid()}`}, 'Conta principal') returning id`;
   const phones: { id: string; display: string }[] = [];
-  for (const [e164, display] of [
-    ['+5511930001001', '+55 11 93000-1001'],
-    ['+5511930001002', '+55 11 93000-1002'],
-  ] as const) {
+  // e164 sorteado (o índice de número ativo é global e os testes rodam em paralelo)
+  for (const display of ['+55 11 93000-1001', '+55 11 93000-1002']) {
     const [p] =
       await s`insert into phone_numbers (tenant_id, waba_id, meta_phone_number_id, phone_e164, display_phone_number, verified_name, status, quality_rating)
-      values (${tenantId}, ${waba?.id}, ${`pn-${uid()}`}, ${`${e164.slice(0, -4)}${Math.floor(1000 + Math.random() * 8999)}`}, ${display}, 'Loja E2E', 'connected', 'GREEN') returning id`;
+      values (${tenantId}, ${waba?.id}, ${`pn-${uid()}`}, ${`+55119${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`}, ${display}, 'Loja E2E', 'connected', 'GREEN') returning id`;
     phones.push({ id: p?.id as string, display });
   }
   const tpl = async (

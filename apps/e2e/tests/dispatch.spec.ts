@@ -184,4 +184,35 @@ test.describe('disparo completo (F1)', () => {
     await expectNoHorizontalOverflow(page);
     await shot(page, info, 'numeros-saude');
   });
+
+  test('conexão reserva: cadastro e aviso quando ela assume', async ({ page }, info) => {
+    const c = await createCustomer(page, 'Loja da Reserva');
+    await seedDispatch(c.tenantId, 3);
+    await page.goto('/app/whatsapp');
+    await expect(page.getByText('Conexão reserva')).toBeVisible();
+    await expect(page.getByText(/Sem reserva\. Se o token principal cair/)).toBeVisible();
+    await page.getByRole('button', { name: 'Cadastrar reserva' }).click();
+    await expect(page.getByLabel('Token reserva')).toBeVisible();
+    await expect(
+      page.getByText(/Não serve para usar contas ou números de outra empresa/),
+    ).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'conexao-reserva-form');
+
+    // a principal caiu e a reserva assumiu (o motor troca as duas de lugar)
+    const s = db();
+    const [w] =
+      await s`select id, connection_id from whatsapp_accounts where tenant_id = ${c.tenantId}`;
+    await s`update meta_connections set status = 'broken' where id = ${w?.connection_id}`;
+    const [nc] =
+      await s`insert into meta_connections (tenant_id, kind, method, access_token_enc, key_id, token_last4)
+      values (${c.tenantId}, 'system_user', 'manual', ${Buffer.from('x')}, 'local', 'r3s3') returning id`;
+    await s`update whatsapp_accounts set connection_id = ${nc?.id}, standby_connection_id = ${w?.connection_id} where id = ${w?.id}`;
+    await page.reload();
+    await expect(page.getByText('A conexão reserva assumiu os envios')).toBeVisible();
+    await expect(page.getByText('O token deste cliente parou de funcionar')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Trocar reserva' })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'conexao-reserva-assumiu');
+  });
 });

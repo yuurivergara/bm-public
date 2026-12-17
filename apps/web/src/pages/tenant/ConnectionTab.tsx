@@ -18,7 +18,7 @@ import { useAuth } from '../../lib/auth';
 import { formatDateTime, formatNumber, formatPhone } from '../../lib/format';
 import { connectionMethod, connectionStatus, phoneStatus, qualityRating } from '../../lib/labels';
 import { keys, tenantPath, useAssets } from '../../lib/queries';
-import type { Assets } from '../../lib/types';
+import type { Assets, Connection, Waba } from '../../lib/types';
 import { FacebookLinkCard } from './FacebookLinkCard';
 
 const webhookUrl = () => `${window.location.origin}/webhooks/meta`;
@@ -184,6 +184,153 @@ function ConnectForm({ tenantId, reconnect }: { tenantId: string; reconnect: boo
   );
 }
 
+/** Conexão reserva de uma conta do WhatsApp (f1-10). */
+function StandbyBox({
+  tenantId,
+  waba,
+  connections,
+}: {
+  tenantId: string;
+  waba: Waba;
+  connections: Connection[];
+}) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [accessToken, setAccessToken] = useState('');
+  const [appId, setAppId] = useState('');
+  const [appSecret, setAppSecret] = useState('');
+  const path = `${tenantPath(tenantId)}/assets/wabas/${waba.id}/standby`;
+  const done = () => {
+    setAccessToken('');
+    setAppSecret('');
+    qc.invalidateQueries({ queryKey: keys.assets(tenantId) });
+  };
+  const save = useMutation({
+    mutationFn: () =>
+      api.put(path, {
+        accessToken: accessToken.trim(),
+        ...(appId.trim() || appSecret.trim()
+          ? { appId: appId.trim(), appSecret: appSecret.trim() }
+          : {}),
+      }),
+    onSuccess: () => {
+      setOpen(false);
+      done();
+    },
+    onError: () => {
+      setAccessToken('');
+      setAppSecret('');
+    },
+  });
+  const remove = useMutation({ mutationFn: () => api.del(path), onSuccess: done });
+  const errs = fieldErrors(save.error);
+  const standby = connections.find((c) => c.id === waba.standbyConnectionId);
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    save.mutate();
+  }
+
+  return (
+    <div className="mt-4 rounded-lg border border-dashed border-line p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-fg">Conexão reserva</p>
+          <p className="text-xs text-muted">
+            {standby ? (
+              <>
+                Token terminado em{' '}
+                <span className="font-mono text-fg">••••{standby.tokenLast4}</span>
+                {standby.ownApp ? ' · app do cliente' : ''}. Se a principal cair, ela assume sozinha
+                e os disparos seguem.
+              </>
+            ) : (
+              'Sem reserva. Se o token principal cair, os disparos pausam até alguém reconectar.'
+            )}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {standby && <StatusBadge label={connectionStatus(standby.status)} />}
+          {can('assets.write') && !open && (
+            <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+              {standby ? 'Trocar reserva' : 'Cadastrar reserva'}
+            </Button>
+          )}
+          {can('assets.write') && standby && !open && (
+            <Button
+              size="sm"
+              variant="ghost"
+              loading={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
+              Remover
+            </Button>
+          )}
+        </div>
+      </div>
+      {remove.error && <ErrorAlert error={remove.error} />}
+      {open && (
+        <form onSubmit={submit} className="mt-3 space-y-3" autoComplete="off">
+          <p className="text-xs text-muted">
+            Use outro token do próprio cliente com acesso a esta mesma conta (por exemplo, de um
+            usuário do sistema do app dele). Não serve para usar contas ou números de outra empresa.
+          </p>
+          <Field
+            label="Token reserva"
+            htmlFor={`sb-token-${waba.id}`}
+            error={errs.accessToken}
+            hint="Guardado cifrado; não aparece de novo."
+          >
+            <Input
+              id={`sb-token-${waba.id}`}
+              type="password"
+              autoComplete="new-password"
+              spellCheck={false}
+              required
+              value={accessToken}
+              onChange={(e) => setAccessToken(e.target.value)}
+            />
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="ID do app (opcional)" htmlFor={`sb-app-${waba.id}`} error={errs.appId}>
+              <Input
+                id={`sb-app-${waba.id}`}
+                inputMode="numeric"
+                value={appId}
+                onChange={(e) => setAppId(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Chave secreta do app (opcional)"
+              htmlFor={`sb-secret-${waba.id}`}
+              error={errs.appSecret}
+            >
+              <Input
+                id={`sb-secret-${waba.id}`}
+                type="password"
+                autoComplete="new-password"
+                spellCheck={false}
+                value={appSecret}
+                onChange={(e) => setAppSecret(e.target.value)}
+              />
+            </Field>
+          </div>
+          {save.error && <ErrorAlert error={save.error} />}
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" loading={save.isPending}>
+              Salvar reserva
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
+              Cancelar
+            </Button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 export function ConnectionTab({ tenantId }: { tenantId: string }) {
   const { can } = useAuth();
   const qc = useQueryClient();
@@ -198,7 +345,12 @@ export function ConnectionTab({ tenantId }: { tenantId: string }) {
   if (assets.error) return <ErrorAlert error={assets.error} retry={() => assets.refetch()} />;
   const a = assets.data;
   const connected = a.portfolios.length > 0;
-  const broken = a.connections.find((c) => c.status === 'broken');
+  const wabas = a.portfolios.flatMap((p) => p.wabas);
+  const primaries = new Set(wabas.map((w) => w.connectionId));
+  const standbys = new Set(wabas.map((w) => w.standbyConnectionId));
+  const broken = a.connections.find((c) => c.status === 'broken' && primaries.has(c.id));
+  // a reserva assumiu: a antiga (quebrada) virou a reserva
+  const tookOver = a.connections.find((c) => c.status === 'broken' && standbys.has(c.id));
 
   return (
     <div className="space-y-6">
@@ -208,6 +360,13 @@ export function ConnectionTab({ tenantId }: { tenantId: string }) {
           {broken.method === 'embedded_signup'
             ? 'Gere um novo link de conexão e peça ao cliente para conectar de novo.'
             : 'Peça um novo token ao cliente e atualize a conexão.'}
+        </Alert>
+      )}
+      {!broken && tookOver && (
+        <Alert tone="warn" title="A conexão reserva assumiu os envios">
+          O token terminado em ••••{tookOver.tokenLast4} parou de funcionar e a reserva entrou no
+          lugar, sem parar os disparos. Cadastre um token novo como reserva para continuar
+          protegido.
         </Alert>
       )}
       {sync.data?.syncErrors?.length ? (
@@ -309,6 +468,7 @@ export function ConnectionTab({ tenantId }: { tenantId: string }) {
                         ))}
                       </ul>
                     )}
+                    <StandbyBox tenantId={tenantId} waba={w} connections={a.connections} />
                   </div>
                 ))}
               </div>
@@ -329,7 +489,10 @@ export function ConnectionTab({ tenantId }: { tenantId: string }) {
                     · {connectionMethod(c.method)} · validado em {formatDateTime(c.lastValidatedAt)}
                     {c.ownApp ? ` · app do cliente ${c.metaAppId ?? ''}` : ''}
                   </span>
-                  <StatusBadge label={connectionStatus(c.status)} />
+                  <span className="flex flex-wrap gap-2">
+                    {standbys.has(c.id) && <Badge tone="neutral">Reserva</Badge>}
+                    <StatusBadge label={connectionStatus(c.status)} />
+                  </span>
                 </li>
               ))}
             </ul>

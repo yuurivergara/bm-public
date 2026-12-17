@@ -206,6 +206,9 @@ export const whatsappAccounts = pgTable('whatsapp_accounts', {
   connectionId: uuid('connection_id').references(() => metaConnections.id, {
     onDelete: 'set null',
   }),
+  standbyConnectionId: uuid('standby_connection_id').references(() => metaConnections.id, {
+    onDelete: 'set null',
+  }),
   metaWabaId: text('meta_waba_id').notNull().unique(),
   name: text('name'),
   currency: text('currency'),

@@ -16,6 +16,7 @@ import { ApprovalsService } from './approvals/approvals.service';
 import { AssetsController } from './assets/assets.controller';
 import { AssetsService } from './assets/assets.service';
 import { MetaPoller } from './assets/meta-poller.service';
+import { StandbyService } from './assets/standby.service';
 import { AuthController, authRateLimitSettings } from './auth/auth.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { AuthService } from './auth/auth.service';
@@ -129,6 +130,7 @@ class AppModule {
         ContactsService,
         CampaignsService,
         PhoneToolsService,
+        StandbyService,
         CampaignReportService,
         CampaignEngine,
         OnboardingService,

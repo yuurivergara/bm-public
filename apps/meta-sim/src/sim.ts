@@ -647,7 +647,7 @@ export function createMetaSim(opts: MetaSimOptions) {
     const tpl = templatesOf(String(phone.parentId)).find(
       (t) => t.data.name === b.template?.name && t.data.language === b.template?.language?.code,
     );
-    if (!tpl || tpl.data.status !== 'APPROVED') {
+    if (tpl?.data.status !== 'APPROVED') {
       return graphError(reply, 404, {
         message: 'Template name does not exist in the translation',
         code: 132001,

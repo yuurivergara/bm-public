@@ -13,6 +13,7 @@ import {
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from '@nestjs/common';
+import { StandbyService } from '../assets/standby.service';
 import { APP_CONFIG, type AppConfig } from '../config/config';
 import { DB, KEY_PROVIDER, META_CLIENT } from '../core/tokens';
 import { settleCampaign } from './campaign-billing';
@@ -60,6 +61,9 @@ interface Ctx {
   limit: number | null;
   metaPhoneId: string;
   token: string;
+  wabaId: string;
+  /** Conexão usada neste ciclo (a que cai, se o token falhar). */
+  connectionId: string;
   appSecret?: string;
   templates: { a: Tpl; b?: Tpl };
   variables: Record<string, CampaignVariable>;
@@ -82,7 +86,8 @@ type Outcome =
   | { kind: 'wait'; until: Date };
 
 /** Resultado de um erro no envio: seguir, parar o número ou parar a campanha. */
-type Halt = false | 'number' | 'campaign';
+/** 'switch': a conexão trocou para a reserva; encerra o ciclo e continua no próximo. */
+type Halt = false | 'number' | 'switch' | 'campaign';
 
 /**
  * Motor de envio (docs/02-arquitetura.md §4.2, §5, §6; F1): a cada ciclo, para cada campanha em
@@ -105,6 +110,7 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
     @Inject(KEY_PROVIDER) private readonly keys: KeyProvider,
     @Inject(META_CLIENT) private readonly meta: MetaClient,
     private readonly campaigns: CampaignsService,
+    private readonly standby: StandbyService,
   ) {}
 
   onApplicationBootstrap() {
@@ -195,8 +201,12 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
     let capacityWait = false;
     for (const n of active) {
       if (budget <= 0) break;
-      const ctx = await this.context(tenantId, campaignId, n.phone_number_id, active.length > 1);
-      if (ctx === 'campaign') return { kind: 'stop' };
+      let ctx = await this.context(tenantId, campaignId, n.phone_number_id, active.length > 1);
+      // a principal estava inativa e a reserva assumiu: carrega de novo com a reserva
+      if (ctx === 'retry') {
+        ctx = await this.context(tenantId, campaignId, n.phone_number_id, active.length > 1, false);
+      }
+      if (ctx === 'campaign' || ctx === 'retry') return { kind: 'stop' };
       if (!ctx) continue;
       const { claimed, capacityExhausted } = await this.reserve(ctx, budget);
       budget -= claimed.length;
@@ -204,6 +214,7 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
       capacityWait ||= capacityExhausted;
       const halt = await this.sendAll(ctx, claimed);
       if (halt === 'campaign') return { kind: 'stop' };
+      if (halt === 'switch') return { kind: 'more' };
     }
     const end = await this.wrapUp(tenantId, campaignId);
     if (end) return end;
@@ -333,8 +344,9 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
   private async sendAll(ctx: Ctx, claimed: Claimed[]): Promise<Halt> {
     let halt: Halt = false;
     // 'campaign' vence 'number' (outro worker pode ter mudado durante o await)
+    const rank = { false: 0, number: 1, switch: 2, campaign: 3 } as const;
     const raise = (h: Halt) => {
-      if (h === 'campaign' || (h === 'number' && !halt)) halt = h;
+      if (rank[String(h) as keyof typeof rank] > rank[String(halt) as keyof typeof rank]) halt = h;
     };
     const queue = [...claimed];
     const worker = async () => {
@@ -373,7 +385,8 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
     campaignId: string,
     phoneNumberId: string,
     multi: boolean,
-  ): Promise<Ctx | null | 'campaign'> {
+    allowFailover = true,
+  ): Promise<Ctx | null | 'campaign' | 'retry'> {
     return withTenant(this.handle.db, tenantId, async (tx) => {
       const [c] = [
         ...(await tx.execute<{
@@ -388,6 +401,8 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
           token_enc: Buffer | null;
           app_secret_enc: Buffer | null;
           conn_status: string | null;
+          conn_id: string | null;
+          waba_id: string;
           a_name: string;
           a_language: string;
           a_status: string;
@@ -405,6 +420,7 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
                  p.status as phone_status, w.portfolio_id,
                  bp.messaging_limit_tier as tier, bp.messaging_limit_value as limit_value,
                  mc.access_token_enc as token_enc, mc.app_secret_enc, mc.status as conn_status,
+                 mc.id as conn_id, w.id as waba_id,
                  ta.name as a_name, ta.language as a_language, ta.status as a_status,
                  ta.components as a_components, ta.parameter_format as a_format, ta.category as a_category,
                  tb.name as b_name, tb.language as b_language, tb.status as b_status,
@@ -422,6 +438,12 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
       if (!c) return null;
       const phone = c.display_phone ?? 'número';
       if (!c.token_enc || c.conn_status !== 'active') {
+        if (
+          allowFailover &&
+          (await this.standby.failover(tx, tenantId, c.waba_id, 'conexão principal inativa'))
+        ) {
+          return 'retry';
+        }
         await this.campaigns.setPaused(
           tx,
           campaignId,
@@ -452,6 +474,8 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
         displayPhone: phone,
         multi,
         portfolioId: c.portfolio_id,
+        wabaId: c.waba_id,
+        connectionId: c.conn_id as string,
         limit: effectiveLimit(c.tier, c.limit_value, this.config),
         metaPhoneId: c.meta_phone_number_id,
         token: await decryptSecret(Buffer.from(c.token_enc), this.keys),
@@ -664,7 +688,7 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
       case 'pause_tenant':
       case 'reconnect':
         await this.release(ctx, r);
-        await this.pauseTenant(ctx, message, info.action === 'reconnect');
+        if (await this.pauseTenant(ctx, message, info.action === 'reconnect')) return 'switch';
         return 'campaign';
       default:
         // pause_campaign, pause_campaign_sync_template, fix_request, uncertain sem rede
@@ -725,14 +749,20 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
     );
   }
 
-  private async pauseTenant(ctx: Ctx, message: string, reconnect: boolean) {
-    await withTenant(this.handle.db, ctx.tenantId, async (tx) => {
+  /**
+   * Erro de conta/token: marca a conexão que falhou e, havendo reserva ativa, troca para ela sem
+   * pausar (devolve true). Sem reserva, pausa as campanhas do cliente.
+   */
+  private async pauseTenant(ctx: Ctx, message: string, reconnect: boolean): Promise<boolean> {
+    const switched = await withTenant(this.handle.db, ctx.tenantId, async (tx) => {
       if (reconnect) {
         await tx.execute(sql`
-          update meta_connections mc set status = 'broken', updated_at = now(),
+          update meta_connections set status = 'broken', updated_at = now(),
                  last_error = ${JSON.stringify({ message, at: new Date().toISOString() })}::jsonb
-            from whatsapp_accounts w join phone_numbers p on p.waba_id = w.id
-           where w.connection_id = mc.id and p.meta_phone_number_id = ${ctx.metaPhoneId}`);
+           where id = ${ctx.connectionId}`);
+        if (await this.standby.failover(tx, ctx.tenantId, ctx.wabaId, message, ctx.connectionId)) {
+          return true;
+        }
       }
       const running = await tx.execute<{ id: string }>(
         sql`select id from campaigns where status in ('running', 'scheduled')`,
@@ -740,8 +770,10 @@ export class CampaignEngine implements OnApplicationBootstrap, OnApplicationShut
       for (const c of running) {
         await this.campaigns.setPaused(tx, c.id, `Pausada automaticamente (cliente): ${message}`);
       }
+      return false;
     });
-    this.logger.warn(`cliente ${ctx.tenantId}: campanhas pausadas — ${message}`);
+    if (!switched) this.logger.warn(`cliente ${ctx.tenantId}: campanhas pausadas — ${message}`);
+    return switched;
   }
 
   /** Portão simples: falhas acima de 10% (com amostra mínima) pausam a campanha. */

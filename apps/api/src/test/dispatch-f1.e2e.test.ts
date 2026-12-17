@@ -559,6 +559,67 @@ describe('modelos ricos (f1-07)', () => {
   });
 });
 
+describe('conexão reserva (f1-10)', () => {
+  it('cadastra a reserva e troca sozinho quando o token principal cai, sem pausar', async () => {
+    const [w] = await h.admin<{ id: string; conn: string }[]>`
+      select id, connection_id as conn from whatsapp_accounts where tenant_id = ${tenantId}`;
+    const wabaId = w?.id as string;
+    // token que não enxerga a conta: recusado
+    const stranger = await api(operator, 'PUT', `/assets/wabas/${wabaId}/standby`, {
+      accessToken: 'EAASIMtokenqualquerquenaoexiste0000',
+    });
+    expect(stranger.statusCode).toBe(422);
+    expect(stranger.json().code).toBe('standby_no_access');
+    expect(
+      (await api(viewer, 'PUT', `/assets/wabas/${wabaId}/standby`, { accessToken: 'x'.repeat(30) }))
+        .statusCode,
+    ).toBe(403);
+
+    // segundo token do mesmo cliente, com acesso à mesma conta
+    const info = sim.state.tokens.get(simToken);
+    if (!info) throw new Error('token da fixture sumiu');
+    const reserve = 'EAASIMreservadocliente000000000000000';
+    sim.state.tokens.set(reserve, { ...info, assets: new Set(info.assets), valid: true });
+    const ok = await api(operator, 'PUT', `/assets/wabas/${wabaId}/standby`, {
+      accessToken: reserve,
+    });
+    expect(ok.statusCode, ok.body).toBe(200);
+    const standbyId = ok.json().standbyConnectionId as string;
+    const assets = (await api(viewer, 'GET', '/assets')).json();
+    expect(JSON.stringify(assets)).not.toContain(reserve);
+    expect(assets.portfolios[0].wabas[0].standbyConnectionId).toBe(standbyId);
+
+    // disparo; o token principal cai no meio
+    const listId = await importList('Reserva', phones(4));
+    const c = await api(operator, 'POST', '/campaigns', {
+      name: 'Com reserva',
+      listId,
+      templateId: tplA,
+      phoneNumbers: [{ phoneNumberId: phoneA }],
+      variables: VARS,
+    });
+    expect(c.statusCode, c.body).toBe(201);
+    expect((await api(operator, 'POST', `/campaigns/${c.json().id}/start`, {})).statusCode).toBe(
+      200,
+    );
+    info.valid = false;
+    let camp = await run(c.json().id);
+    for (let i = 0; i < 3 && camp.counts.pending > 0; i++) camp = await run(c.json().id);
+    expect(camp.status).toBe('completed');
+    expect(camp.counts).toMatchObject({ sent: 4, failed: 0, pending: 0 });
+
+    const [after] = await h.admin<{ conn: string; standby: string; old: string }[]>`
+      select w.connection_id as conn, w.standby_connection_id as standby, mc.status as old
+        from whatsapp_accounts w join meta_connections mc on mc.id = w.standby_connection_id
+       where w.id = ${wabaId}`;
+    expect(after).toMatchObject({ conn: standbyId, standby: w?.conn, old: 'broken' });
+    const [audit] = await h.admin<{ n: number }[]>`
+      select count(*)::int as n from audit_logs where action = 'waba.failover' and entity_id = ${wabaId}`;
+    expect(audit?.n).toBe(1);
+    info.valid = true;
+  });
+});
+
 describe('carteira', () => {
   let planId: string;
   const balance = async () =>

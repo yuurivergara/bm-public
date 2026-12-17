@@ -83,6 +83,9 @@ export interface Waba {
   accountReviewStatus: string | null;
   webhooksSubscribed: boolean;
   status: string;
+  connectionId: string | null;
+  /** conexão reserva (f1-10): assume sozinha se a principal cair */
+  standbyConnectionId: string | null;
   phoneNumbers: PhoneNumber[];
 }
 
