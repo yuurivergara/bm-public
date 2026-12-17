@@ -30,6 +30,8 @@ const schema = z.object({
   SESSION_IDLE_MINUTES: z.coerce.number().int().positive().default(30),
   SESSION_ABSOLUTE_HOURS: z.coerce.number().int().positive().default(12),
   AUTH_RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(10),
+  /** Requisições por minuto por IP na API (/api/*). */
+  API_RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(300),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 
   // --- Meta (docs/10-meta-referencia.md) ---

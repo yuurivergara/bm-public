@@ -19,6 +19,7 @@ export async function startE2EServer() {
     PHONE_HASH_PEPPER: randomBytes(32).toString('base64'),
     SESSION_COOKIE_SECURE: 'false',
     AUTH_RATE_LIMIT_PER_MIN: '10000',
+    API_RATE_LIMIT_PER_MIN: '100000',
     LOG_LEVEL: 'silent',
     META_APP_SECRET: 'segredo-do-app-meta-e2e',
     META_WEBHOOK_VERIFY_TOKEN: 'token-verificacao-e2e',

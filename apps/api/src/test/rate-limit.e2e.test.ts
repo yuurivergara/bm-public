@@ -23,3 +23,23 @@ describe('rate limit de login', () => {
     expect(blocked.json().code).toBe('rate_limited');
   });
 });
+
+describe('limite geral da API', () => {
+  let small: Harness;
+  beforeAll(async () => {
+    small = await createHarness({ env: { API_RATE_LIMIT_PER_MIN: '3' } });
+  });
+  afterAll(async () => {
+    await small?.close();
+  });
+
+  it('conta só /api: arquivos do site e do painel não gastam o limite', async () => {
+    for (let i = 0; i < 10; i++) {
+      const res = await small.app.inject({ method: 'GET', url: '/healthz' });
+      expect(res.statusCode).toBe(200);
+    }
+    const api = () => small.app.inject({ method: 'GET', url: '/api/v1/public/plans' });
+    for (let i = 0; i < 3; i++) expect((await api()).statusCode).toBe(200);
+    expect((await api()).statusCode).toBe(429);
+  });
+});

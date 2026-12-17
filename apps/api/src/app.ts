@@ -273,10 +273,11 @@ export async function createApp(
     },
   });
   await app.register(rateLimit, {
-    max: 300,
+    max: config.API_RATE_LIMIT_PER_MIN,
     timeWindow: '1 minute',
-    // Webhooks da Meta chegam em rajadas e já são autenticados por assinatura.
-    allowList: (req) => req.url.startsWith('/webhooks/'),
+    // Só a API conta: site e painel (HTML, JS, CSS, fontes) não, e os webhooks da Meta chegam em
+    // rajadas e já são autenticados por assinatura.
+    allowList: (req) => !req.url.startsWith('/api/'),
   });
   app.setGlobalPrefix('api/v1', {
     exclude: [
