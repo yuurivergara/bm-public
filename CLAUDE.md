@@ -1,12 +1,14 @@
 # CLAUDE.md — contexto do projeto para agentes
 
-Plataforma **interna** (uso exclusivo do operador) para conectar BMs de clientes e disparar campanhas
-de WhatsApp **somente pela API oficial da Meta (Cloud API)**. Idioma de trabalho com o usuário:
-**português**. O usuário é programador e único desenvolvedor; trate-o como parceiro técnico.
+**Vendra**: SaaS self-service (desde 17/12/2026, D-17) para empresas dispararem campanhas de WhatsApp
+**somente pela API oficial da Meta (Cloud API)**, com inbox, automações, recuperação de vendas e IA nas próximas
+fases. Antes era plataforma interna do operador. Idioma de trabalho com o usuário: **português**. O usuário é
+programador e único desenvolvedor; trate-o como parceiro técnico.
 
 ## Leia antes de qualquer trabalho
 
-1. `docs/00-decisoes-discovery.md` — decisões D-01…D-16 e o que está **fora de escopo**.
+1. `docs/00-decisoes-discovery.md` — decisões D-01…D-28 e o que está **fora de escopo**.
+   SaaS: spec `docs/superpowers/specs/2026-12-17-vendra-saas-design.md` (fases F0…F6).
 2. `docs/05-roadmap.md` — plano semanal e seção **7. Progresso** (estado atual).
 3. `docs/02-arquitetura.md` e `docs/03-modelo-de-dados.md` antes de mexer em módulos/banco.
 4. `docs/09-pendencias-meta.md` — itens da Meta ainda **não validados** na documentação oficial.
@@ -30,10 +32,12 @@ pnpm install && pnpm build
 pnpm lint          # Biome — precisa sair com código 0
 pnpm typecheck
 pnpm test          # exige Postgres local (docker compose up -d); TEST_DATABASE_ADMIN_URL opcional
+pnpm e2e           # Playwright (celular/tablet/computador) com prints em apps/e2e/prints; rode pnpm build antes
 pnpm db:migrate    # DATABASE_ADMIN_URL + DATABASE_APP_PASSWORD
 pnpm dev:api
 ```
-Definição de pronto: lint, typecheck e testes verdes; CI (`.github/workflows/ci.yml`) verde.
+Definição de pronto: lint, typecheck, testes e e2e verdes; CI (`.github/workflows/ci.yml`) verde. Toda tela
+nova é responsiva (sem rolagem horizontal em 390/768/1440) e ganha teste e2e com print.
 
 ## Convenções de código
 
@@ -49,7 +53,12 @@ Definição de pronto: lint, typecheck e testes verdes; CI (`.github/workflows/c
 - Validação de entrada com zod nos controllers (`ZodPipe`); erros no formato
   `{ code, message, details, traceId }` (`AppError`).
 - Permissões: matriz em `packages/shared/src/rbac.ts` + `@RequirePermission()`. Rotas são privadas
-  por padrão; use `@Public()` só quando necessário.
+  por padrão; use `@Public()` só quando necessário. Usuário de cliente (`users.kind = 'customer'`) só acessa
+  rotas com o `tenantId` de uma empresa dele (`@TenantParam` se o parâmetro tiver outro nome) ou marcadas
+  `@CustomerAllowed()`; permissões em `PLATFORM_ONLY` nunca vão para cliente. O teste
+  `tenant-access.e2e.test.ts` enumera todas as rotas: rota nova entra nele automaticamente.
+- Dinheiro em milésimos de real (`*_millis`); carteira sempre com advisory lock por empresa.
+- Front: `apps/site` (site pré-renderizado em `/`) e `apps/web` (painel em `/app`; equipe em `/app/admin`).
 - Segredos (tokens Meta, TOTP) sempre com `encryptSecret`/`decryptSecret`; nunca em logs.
 - Telefones: `normalizePhone` (E.164, nono dígito); logs usam `maskPhone`.
 - Testes de API: `apps/api/src/test/harness.ts` cria banco isolado por suíte.
@@ -82,7 +91,13 @@ Definição de pronto: lint, typecheck e testes verdes; CI (`.github/workflows/c
   único (`onboarding_links`, migration 0007), página pública `/connect/:token`, troca do código + `debug_token` +
   cadastro + webhooks + registro do número (`apps/api/src/onboarding/`). Ref. docs/10 §13. 220 testes. Falta na Meta:
   publicar o app, domínio no FBL4B, criar a configuração (`META_ES_CONFIG_ID`) e o webhook do app.
-- ⏳ Próximo: ondas/agendamento/relatórios, reenvio de `uncertain`, números pré-verificados. Provedor de números:
+- ✅ F0 Base SaaS (17/12, branch `feat/vendra-saas-f0`): contas self-service (cadastro, e-mail, TOTP), membros por
+  empresa e isolamento do cliente, aprovação antes do 1º disparo, planos/assinatura/carteira/créditos de IA
+  (lançados pelo admin até o gateway, D-19), projetos, site Vendra em `/`, painel em `/app` (área do cliente e
+  área admin), limite por IP só na API. Migration 0009. 305 testes + 51 e2e. Roadmap §7 "F0".
+  Acompanhamento com prints: artifact "Vendra: acompanhamento".
+- ⏳ Próximo: F1 disparo completo (ondas/agendamento/relatórios, débito da carteira, reenvio de `uncertain`),
+  números pré-verificados. Provedor de números:
   parecer em `docs/11-provedores-de-numeros.md` (Twilio fixo +55 com código por voz).
 - 🟡 Infra (D-16/D-16a/D-16b): staging no ar em https://bm.179-197-76-7.sslip.io (VPS BMS, `/opt/bm-platform`,
   projeto compose `bm-platform`, com meta-sim). Deploy oficial: Actions → GHCR → `ssh deploy@… "deploy <sha>"`

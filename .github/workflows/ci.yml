@@ -43,6 +43,48 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: bm_owner
+          POSTGRES_PASSWORD: bm_owner
+          POSTGRES_DB: bm
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U bm_owner -d bm"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_ADMIN_URL: postgres://bm_owner:bm_owner@localhost:5432/bm
+      DATABASE_APP_PASSWORD: bm_app_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Navegador do Playwright
+        run: pnpm --filter @bm/e2e exec playwright install --with-deps chromium
+      - name: Telas no celular, tablet e computador
+        run: pnpm e2e
+      - name: Prints e relatório
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-prints
+          path: |
+            apps/e2e/prints/
+            apps/e2e/playwright-report/
+            apps/e2e/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 15

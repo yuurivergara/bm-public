@@ -225,3 +225,27 @@ oficial em docs/10 §13.
 | Números pré-verificados, coexistência (v5), painel de migração, onboarding em fila | ⏳ | Próximas etapas |
 
 **Testes atuais:** 220 (28 shared, 11 banco/RLS/FKs, 28 meta-client, 12 meta-sim, 110 API, 31 painel).
+
+### F0 — Base SaaS (Vendra) ✅ (17/12/2026)
+
+Spec `docs/superpowers/specs/2026-12-17-vendra-saas-design.md`, plano `docs/superpowers/plans/2026-12-17-f0-base-saas.md`,
+decisões D-17…D-28 (docs/00). Acompanhamento com prints: página "Vendra: acompanhamento".
+
+| Item | Status | Observações |
+|---|---|---|
+| Migration 0009 | ✅ | `tenant_members`, `projects` (+ `project_id` em números, listas, modelos e disparos), `plans`, `subscriptions`, `wallet_ledger`, `ai_credit_ledger`, `email_tokens`, `recovery_codes`, `email_outbox`; perfil e análise em `tenants`; `app.memberships_of()` |
+| Contas | ✅ | Cadastro aberto, confirmação de e-mail por código, autenticador obrigatório, esqueci a senha; e-mails pela fila `email_outbox` |
+| Isolamento do cliente | ✅ | Guard: cliente só acessa rotas com o próprio `tenantId` ou marcadas `@CustomerAllowed()`; teste enumera todas as rotas |
+| Aprovação (D-20) | ✅ | Perfil da empresa (CNPJ válido e único), fila da equipe, aprovar/pedir ajuste com e-mail; disparo bloqueado até aprovar |
+| Planos e carteira (D-18/D-19) | ✅ | Planos públicos no site, assinatura, recarga/ajuste com nota e advisory lock, créditos de IA, limites do plano (409 `plan_limit`) |
+| Projetos (D-23) | ✅ | CRUD e organização de listas, modelos e disparos; filtro `?projectId=` |
+| Site (D-22) | ✅ | `apps/site` pré-renderizado em `/` (hero animado da rampa de limites, comparação oficial × não oficial, planos, FAQ, termos e privacidade — rascunho para revisão jurídica) |
+| Painel | ✅ | Em `/app`: telas de acesso, casca responsiva (menu lateral recolhível, gaveta e barra inferior no celular), área do cliente (início com checklist, empresa, WhatsApp, número, modelos, contatos, opt-out, disparos, projetos, cobrança) e área admin (`/app/admin`: clientes, disparos, números, aprovações, planos, usuários, cobrança por empresa) |
+| Limite por IP | ✅ | Só em `/api` (`API_RATE_LIMIT_PER_MIN`, padrão 300) |
+| Testes de interface | ✅ | `apps/e2e` (Playwright) em celular 390, tablet 768 e computador 1440, sem rolagem horizontal, com prints; job `e2e` no CI |
+| Pendências do Yuri | ⏳ | Confirmar a caixa `contato@vendra.comano.com.br`; revisão jurídica e dados da empresa nos termos/privacidade |
+
+**Testes atuais:** 305 unitários/integração (181 API, 33 painel, 31 shared, 28 meta-client, 13 meta-sim, 13 banco, 4 ui,
+2 site) + 51 de interface (17 cenários × 3 tamanhos de tela).
+
+**Próximo:** F1 — disparo completo (ondas/agendamento, relatórios, débito da carteira por mensagem, reenvio de `uncertain`).
