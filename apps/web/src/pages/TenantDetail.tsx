@@ -11,13 +11,14 @@ import { ConnectionTab } from './tenant/ConnectionTab';
 import { ContactsTab } from './tenant/ContactsTab';
 import { NumberTab } from './tenant/NumberTab';
 import { OverviewTab } from './tenant/OverviewTab';
+import { PhonesPanel } from './tenant/PhonesPanel';
 import { SuppressionsTab } from './tenant/SuppressionsTab';
 import { TemplatesTab } from './tenant/TemplatesTab';
 
 const TABS: { slug: string; label: string; permission: Permission }[] = [
   { slug: '', label: 'Visão geral', permission: 'tenants.read' },
   { slug: 'whatsapp', label: 'Conexão WhatsApp', permission: 'assets.read' },
-  { slug: 'numero', label: 'Número', permission: 'numbers.read' },
+  { slug: 'numero', label: 'Números', permission: 'numbers.read' },
   { slug: 'modelos', label: 'Modelos de mensagem', permission: 'templates.read' },
   { slug: 'contatos', label: 'Contatos', permission: 'contacts.read' },
   { slug: 'opt-out', label: 'Opt-out', permission: 'contacts.read' },
@@ -82,7 +83,12 @@ export function TenantDetailPage() {
 
       {current?.slug === '' && <OverviewTab tenant={t} />}
       {current?.slug === 'whatsapp' && <ConnectionTab tenantId={t.id} />}
-      {current?.slug === 'numero' && <NumberTab tenantId={t.id} />}
+      {current?.slug === 'numero' && (
+        <div className="space-y-6">
+          <PhonesPanel tenantId={t.id} />
+          <NumberTab tenantId={t.id} />
+        </div>
+      )}
       {current?.slug === 'modelos' && <TemplatesTab tenantId={t.id} />}
       {current?.slug === 'contatos' && <ContactsTab tenantId={t.id} />}
       {current?.slug === 'opt-out' && <SuppressionsTab tenantId={t.id} />}

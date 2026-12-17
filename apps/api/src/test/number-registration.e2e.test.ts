@@ -85,7 +85,7 @@ describe('registro de número do estoque', () => {
       wabaId: A.wabaId,
       verifiedName: 'Loja Um',
     });
-    expect(r.statusCode).toBe(200);
+    expect(r.statusCode, r.body).toBe(200);
     const body = r.json();
     expect(body.assignment).toMatchObject({
       inventoryId,
@@ -119,7 +119,7 @@ describe('registro de número do estoque', () => {
     expect(route?.tenant_id).toBe(A.tenantId);
   });
 
-  it('D-13: o mesmo número não vai para outro cliente; cliente com número de parceria não recebe outro', async () => {
+  it('o mesmo número não vai para outro cliente; D-24: outro número só dentro do limite do plano', async () => {
     const B = await tenantWithWaba();
     const r = await api(operator, 'POST', `/tenants/${B.tenantId}/number/assign`, {
       wabaId: B.wabaId,
@@ -129,14 +129,31 @@ describe('registro de número do estoque', () => {
     expect(r.statusCode).toBe(409);
     expect(r.json().code).toBe('number_unavailable');
 
+    // C já tem um número de parceria; o plano permite 1
     const C = await tenantWithWaba(true);
+    const [plan] = await h.admin<{ id: string }[]>`
+      insert into plans (code, name, limits) values ('um-numero', 'Um número', '{"numbers": 1}')
+      returning id`;
+    await h.admin`insert into subscriptions (tenant_id, plan_id, status) values (${C.tenantId}, ${plan?.id as string}, 'active')`;
     await addInventory('+5511900001111');
     const r2 = await api(operator, 'POST', `/tenants/${C.tenantId}/number/assign`, {
       wabaId: C.wabaId,
       verifiedName: 'Loja C',
     });
     expect(r2.statusCode).toBe(409);
-    expect(r2.json().code).toBe('tenant_has_number');
+    expect(r2.json()).toMatchObject({ code: 'plan_limit', details: { key: 'numbers', limit: 1 } });
+
+    await h.admin`update plans set limits = '{"numbers": 2}' where id = ${plan?.id as string}`;
+    const r3 = await api(operator, 'POST', `/tenants/${C.tenantId}/number/assign`, {
+      wabaId: C.wabaId,
+      verifiedName: 'Loja C',
+    });
+    expect(r3.statusCode, r3.body).toBe(200);
+    expect(r3.json()).toMatchObject({
+      assignment: { phoneE164: '+5511900001111' },
+      limit: { used: 2, max: 2 },
+    });
+    expect(r3.json().numbers).toHaveLength(1);
   });
 
   it('passos fora de ordem → 409; código errado → 422 com o erro registrado', async () => {
@@ -321,5 +338,61 @@ describe('registro de número do estoque', () => {
     });
     expect(reuse.statusCode).toBe(200);
     expect(reuse.json().assignment.inventoryStatus).toBe('verifying');
+  });
+  it('D-25: o cliente compra um número do estoque e paga a 1ª mensalidade pela carteira', async () => {
+    const D = await tenantWithWaba();
+    const u = await h.createUser('viewer');
+    await h.admin`update users set kind = 'customer', email_verified_at = now() where id = ${u.id}`;
+    await h.admin`insert into tenant_members (tenant_id, user_id, role) values (${D.tenantId}, ${u.id}, 'owner')`;
+    const customer = await h.login(u);
+    await addInventory('+5511955550001');
+    const buy = () =>
+      api(customer, 'POST', `/tenants/${D.tenantId}/number/buy`, {
+        wabaId: D.wabaId,
+        verifiedName: 'Loja D',
+      });
+
+    // a rota da equipe continua fechada para o cliente
+    const staff = await api(customer, 'POST', `/tenants/${D.tenantId}/number/assign`, {
+      wabaId: D.wabaId,
+      verifiedName: 'Loja D',
+    });
+    expect(staff.statusCode).toBe(403);
+
+    await h.admin`update tenants set approval_status = 'submitted' where id = ${D.tenantId}`;
+    expect((await buy()).json().code).toBe('tenant_not_approved');
+    await h.admin`update tenants set approval_status = 'approved' where id = ${D.tenantId}`;
+    expect((await buy()).json().code).toBe('no_plan');
+
+    const [plan] = await h.admin<{ id: string }[]>`
+      insert into plans (code, name, number_price_millis, limits)
+      values ('com-numero', 'Com número', 30000, '{"numbers": 3}') returning id`;
+    await h.admin`insert into subscriptions (tenant_id, plan_id, status) values (${D.tenantId}, ${plan?.id as string}, 'active')`;
+    const poor = await buy();
+    expect(poor.statusCode).toBe(409);
+    expect(poor.json()).toMatchObject({
+      code: 'insufficient_balance',
+      details: { needed: 30000, balance: 0 },
+    });
+
+    await h.admin`insert into wallet_ledger (tenant_id, kind, amount_millis, note) values (${D.tenantId}, 'topup', 50000, 'recarga')`;
+    const ok = await buy();
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ok.json()).toMatchObject({
+      phoneNumber: { registrationStatus: 'added', verifiedName: 'Loja D' },
+      priceMillis: 30000,
+      limit: { used: 1, max: 3 },
+    });
+    // repetir não compra outro enquanto o primeiro não foi ativado
+    expect((await buy()).json().phoneNumber.id).toBe(ok.json().phoneNumber.id);
+    const ledger = await h.admin<{ amount: string }[]>`
+      select amount_millis::text as amount from wallet_ledger
+       where tenant_id = ${D.tenantId} and kind = 'debit'`;
+    expect(ledger.map((l) => l.amount)).toEqual(['-30000']);
+    const [audit] = await h.admin<
+      { after: { boughtByCustomer?: boolean; chargedMillis?: number } }[]
+    >`
+      select after from audit_logs where action = 'number.assign' and tenant_id = ${D.tenantId}`;
+    expect(audit?.after).toMatchObject({ boughtByCustomer: true, chargedMillis: 30000 });
   });
 });

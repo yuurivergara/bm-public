@@ -3,7 +3,7 @@
  * (apps/api/src/templates) e as regras oficiais da Meta (docs/10-meta-referencia.md §11.2), e a
  * prévia da mensagem com os valores preenchidos.
  */
-import type { Template, TemplateComponent, VariableBinding } from './types';
+import type { Template, TemplateComponent, TemplateParams, VariableBinding } from './types';
 
 /** Mesmo padrão da API (templates.service.ts): rótulo de descadastro aceito no botão. */
 export const OPT_OUT_LABEL = /sair|parar|pare|stop|cancelar|descadastr|n[ãa]o quero|unsubscribe/i;
@@ -158,4 +158,86 @@ export function bindingErrors(vars: string[], bindings: Record<string, VariableB
     else if (b.source === 'attribute' && !b.value) errors[v] = 'Escolha a coluna da planilha.';
   }
   return errors;
+}
+
+export type HeaderMedia = 'image' | 'video' | 'document';
+
+export interface TemplateNeeds {
+  headerMedia: HeaderMedia | null;
+  /** Botões de link com variável: posição, rótulo e o link com {{1}}. */
+  urlButtons: { index: number; text: string; url: string }[];
+  copyCode: number | null;
+  /** Por que o modelo ainda não pode ir numa campanha (mesma regra do servidor). */
+  unsupported?: string;
+}
+
+const HAS_VAR = /\{\{\s*[A-Za-z0-9_]+\s*\}\}/;
+
+/** O que o modelo pede além das variáveis do corpo (espelha a análise do servidor). */
+export function templateNeeds(t: Pick<Template, 'components' | 'category'>): TemplateNeeds {
+  const out: TemplateNeeds = { headerMedia: null, urlButtons: [], copyCode: null };
+  const has = (type: string) => t.components.some((c) => String(c.type).toUpperCase() === type);
+  const header = comp(t, 'HEADER');
+  const format = String(header?.format ?? 'TEXT').toUpperCase();
+  if (String(t.category ?? '').toUpperCase() === 'AUTHENTICATION')
+    out.unsupported = 'Modelos de autenticação não são usados em campanhas';
+  else if (has('CAROUSEL')) out.unsupported = 'Carrossel ainda não é suportado nas campanhas';
+  else if (has('LIMITED_TIME_OFFER'))
+    out.unsupported = 'Oferta por tempo limitado ainda não é suportada nas campanhas';
+  else if (header && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(format))
+    out.headerMedia = format.toLowerCase() as HeaderMedia;
+  else if (header && format !== 'TEXT')
+    out.unsupported = `Cabeçalho do tipo ${format} ainda não é suportado nas campanhas`;
+  else if (header?.text && HAS_VAR.test(header.text))
+    out.unsupported = 'Cabeçalho com variável ainda não é suportado nas campanhas';
+  if (out.unsupported) return out;
+  (comp(t, 'BUTTONS')?.buttons ?? []).forEach((b, i) => {
+    const type = String(b.type).toUpperCase();
+    if (type === 'URL' && b.url && HAS_VAR.test(b.url))
+      out.urlButtons.push({ index: i, text: b.text, url: b.url });
+    else if (type === 'COPY_CODE') out.copyCode = i;
+    else if (!['QUICK_REPLY', 'URL', 'PHONE_NUMBER'].includes(type))
+      out.unsupported ??= `Botão do tipo ${type} ainda não é suportado nas campanhas`;
+  });
+  return out;
+}
+
+/** Junta o que dois modelos (A/B) pedem. */
+export function mergeNeeds(a: TemplateNeeds, b?: TemplateNeeds): TemplateNeeds {
+  if (!b) return a;
+  const urls = new Map([...a.urlButtons, ...b.urlButtons].map((u) => [u.index, u]));
+  return {
+    headerMedia: a.headerMedia ?? b.headerMedia,
+    urlButtons: [...urls.values()].sort((x, y) => x.index - y.index),
+    copyCode: a.copyCode ?? b.copyCode,
+  };
+}
+
+const MEDIA_NAME: Record<HeaderMedia, string> = {
+  image: 'da imagem',
+  video: 'do vídeo',
+  document: 'do documento',
+};
+export const mediaName = (m: HeaderMedia) => MEDIA_NAME[m];
+
+/** Erros dos parâmetros do modelo, por campo (mesmas chaves do servidor). */
+export function paramsErrors(n: TemplateNeeds, p: TemplateParams): Record<string, string> {
+  const e: Record<string, string> = {};
+  if (n.headerMedia) {
+    const link = p.headerMediaLink?.trim() ?? '';
+    if (!link) e.headerMediaLink = `Informe o link ${mediaName(n.headerMedia)}.`;
+    else if (!/^https:\/\/\S+\.\S+/.test(link))
+      e.headerMediaLink = 'Use um link que comece com https://';
+  }
+  for (const u of n.urlButtons) {
+    const b = p.buttonUrl?.[String(u.index)];
+    if (!b || (b.source !== 'name' && !b.value?.trim()))
+      e[`buttonUrl.${u.index}`] = 'Escolha o que vai no fim do link.';
+  }
+  if (n.copyCode !== null) {
+    const c = p.couponCode?.trim() ?? '';
+    if (!c) e.couponCode = 'Informe o código do cupom.';
+    else if (c.length > 20) e.couponCode = 'Até 20 caracteres.';
+  }
+  return e;
 }

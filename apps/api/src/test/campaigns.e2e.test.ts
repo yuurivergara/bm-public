@@ -166,12 +166,12 @@ describe('regras puras', () => {
     expect(
       analyzeTemplate(
         [
-          { type: 'HEADER', format: 'IMAGE' },
+          { type: 'HEADER', format: 'LOCATION' },
           { type: 'BODY', text: 'x' },
         ],
         'POSITIONAL',
       ).unsupported,
-    ).toMatch(/imagem/);
+    ).toMatch(/LOCATION/);
     const named = analyzeTemplate([{ type: 'BODY', text: 'Oi {{first_name}}' }], 'NAMED');
     expect(
       resolveParams(
@@ -179,7 +179,7 @@ describe('regras puras', () => {
         { first_name: { source: 'name' } },
         { name: ' Ana\n Maria ', attributes: {} },
       ),
-    ).toEqual({ ok: true, params: [{ name: 'first_name', text: 'Ana Maria' }] });
+    ).toEqual({ ok: true, params: [{ name: 'first_name', text: 'Ana Maria' }], buttons: [] });
     expect(
       resolveParams(named, { first_name: { source: 'name' } }, { name: '', attributes: {} }).ok,
     ).toBe(false);

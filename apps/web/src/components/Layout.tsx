@@ -92,7 +92,7 @@ export const CUSTOMER_NAV: NavItem[] = [
     primary: true,
   },
   { to: '/whatsapp', label: 'WhatsApp', icon: <IconChat />, permission: 'assets.read' },
-  { to: '/numero', label: 'Número', icon: <IconPhone />, permission: 'numbers.read' },
+  { to: '/numero', label: 'Números', icon: <IconPhone />, permission: 'numbers.read' },
   { to: '/opt-out', label: 'Opt-out', icon: <IconShield />, permission: 'contacts.read' },
   { to: '/projetos', label: 'Projetos', icon: <IconFolder />, permission: 'tenants.read' },
   { to: '/empresa', label: 'Empresa', icon: <IconBuilding />, permission: 'tenants.read' },

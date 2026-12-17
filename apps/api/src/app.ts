@@ -16,6 +16,7 @@ import { ApprovalsService } from './approvals/approvals.service';
 import { AssetsController } from './assets/assets.controller';
 import { AssetsService } from './assets/assets.service';
 import { MetaPoller } from './assets/meta-poller.service';
+import { StandbyService } from './assets/standby.service';
 import { AuthController, authRateLimitSettings } from './auth/auth.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { AuthService } from './auth/auth.service';
@@ -27,9 +28,11 @@ import {
 } from './billing/billing.controller';
 import { BillingService } from './billing/billing.service';
 import { CampaignEngine } from './campaigns/campaign-engine.service';
+import { CampaignReportService } from './campaigns/campaign-report.service';
 import { CampaignsController } from './campaigns/campaigns.controller';
 import { CampaignsService } from './campaigns/campaigns.service';
 import { MESSAGE_WEBHOOK_HANDLERS } from './campaigns/message-handlers';
+import { PhoneToolsService } from './campaigns/phone-tools.service';
 import { ErrorFilter } from './common/http';
 import type { AppConfig } from './config/config';
 import { ContactsController } from './contacts/contacts.controller';
@@ -126,6 +129,9 @@ class AppModule {
         ImportProcessor,
         ContactsService,
         CampaignsService,
+        PhoneToolsService,
+        StandbyService,
+        CampaignReportService,
         CampaignEngine,
         OnboardingService,
         MetaPoller,

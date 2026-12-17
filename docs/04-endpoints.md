@@ -62,10 +62,12 @@ Rotas públicas com limite de 30 req/min por IP.
 | GET | `/number-inventory` | Estoque com filtros de status | V |
 | POST | `/number-inventory` | Cadastra número contratado (ou compra via API do provedor) | O |
 | POST | `/tenants/:id/number/assign` | Atribui número disponível e inicia registro na WABA | Op |
-| GET | `/tenants/:id/number` | Número atribuído + etapa do registro | V |
+| GET | `/tenants/:id/number` | Números atribuídos (D-24: vários, até `limits.numbers` do plano), o em ativação com a etapa do registro, uso/limite, preço e estoque | V |
 | POST | `/tenants/:id/phone-numbers/:phoneId/verification/request` · `/verify` | Solicita (`SMS`/`VOICE`) / confirma o código de 6 dígitos | Op |
 | POST | `/tenants/:id/phone-numbers/:phoneId/register` | Registra na Cloud API (PIN de 2 etapas gerado e cifrado pela plataforma). Também serve para re-registro após aprovação de nome | Op |
-| POST | `/tenants/:id/number/release` | Libera número → quarentena (somente em offboarding) | O |
+| POST | `/tenants/:id/number/release` | Libera número → quarentena (somente em offboarding). Com mais de um número, `assignmentId` é obrigatório | O |
+| POST | `/tenants/:id/number/buy` | **F1 (D-25):** o cliente compra o próximo número do estoque; empresa aprovada + plano; 1ª mensalidade (`plans.number_price_millis`) sai da carteira | Op |
+| PUT/DELETE | `/tenants/:id/assets/wabas/:wabaId/standby` | **F1:** conexão reserva da WABA (token do cliente validado na Meta, cifrado); o motor troca sozinho se a principal cair | Op |
 
 > Implementado no S3. As rotas de número ficam sob `/tenants/:id/…` (e não `/phone-numbers/:id/…`) para que o RLS
 > receba o cliente pela URL. A Meta **não tem API para apagar** um número da WABA (§10 de `docs/10`): depois da
@@ -112,7 +114,16 @@ Rotas públicas com limite de 30 req/min por IP.
 > os dados do 1º contato), `GET …/recipients?status&after&limit` (telefone mascarado), `POST …/start | /pause | /resume |
 > /cancel` e `GET /tenants/:id/capacity` (limite × margem, usados em 24 h, disponível, números). Corpo de criação:
 > `{name, listId, templateId, phoneNumberId, variables: {"1": {source: name|attribute|fixed, value?, fallback?}}}`.
-> Iniciar congela a audiência (sem suprimidos e inválidos). Ainda não: agendamento, ondas, relatório, reenvio de `uncertain`.
+> Iniciar congela a audiência (sem suprimidos e inválidos).
+>
+> **F1 (17/12):** criação aceita `phoneNumbers: [{phoneNumberId, cap?}]`, `templateBId` + `abSplit`, `scheduledAt`,
+> `batchSize` + `batchIntervalMinutes`, `dailyCap`, `windowStartHour` + `windowEndHour` e `templateParams`
+> (`headerMediaLink`, `buttonUrl: {"<índice>": variável}`, `couponCode`). Rotas novas sob `/tenants/:id`:
+> `GET campaigns/estimate?listId` (destinatários, custo e saldo), `GET campaigns/:cid/report` (funil, falhas, por número,
+> por dia, A/B, recomendações), `GET campaigns/:cid/export` (CSV, exige `contacts.read`), `POST campaigns/:cid/finish`
+> (encerra e devolve a reserva), `POST campaigns/:cid/retry-uncertain`, `GET phone-numbers/health`,
+> `GET phone-numbers/:phoneId/report?days`, `PUT phone-numbers/:phoneId/tags`, `POST messages/test` (10/h, cobrada).
+> `GET capacity` traz a rampa de limite por portfolio. As linhas abaixo são o desenho original.
 
 | GET | `/campaigns` | Todas as campanhas (filtros: cliente, status, período) | V |
 | POST | `/tenants/:id/campaigns` | Cria rascunho | Op |

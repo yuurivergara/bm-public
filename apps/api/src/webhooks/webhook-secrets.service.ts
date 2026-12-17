@@ -11,7 +11,7 @@ import { decryptSecret, type KeyProvider } from '@bm/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import { DB, KEY_PROVIDER } from '../core/tokens';
 
-const { and, eq, inArray, isNotNull } = orm;
+const { and, eq, inArray, isNotNull, or } = orm;
 
 /**
  * Webhooks de apps próprios de clientes (ponte até o Tech Provider): chegam assinados com o App
@@ -52,7 +52,14 @@ export class WebhookSecretsService {
           secretEnc: metaConnections.appSecretEnc,
         })
         .from(whatsappAccounts)
-        .innerJoin(metaConnections, eq(metaConnections.id, whatsappAccounts.connectionId))
+        // principal ou reserva (f1-10): as duas são do mesmo cliente e da mesma WABA
+        .innerJoin(
+          metaConnections,
+          or(
+            eq(metaConnections.id, whatsappAccounts.connectionId),
+            eq(metaConnections.id, whatsappAccounts.standbyConnectionId),
+          ),
+        )
         .where(
           and(inArray(whatsappAccounts.metaWabaId, ids), isNotNull(metaConnections.appSecretEnc)),
         ),

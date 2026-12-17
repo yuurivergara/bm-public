@@ -161,6 +161,7 @@ export class MessagesHandler implements WebhookFieldHandler {
   private async inbound(ctx: WebhookHandlerContext, m: Value) {
     const from = typeof m.from === 'string' ? m.from : undefined;
     if (!from) return;
+    await this.markReply(ctx, from);
     let reason: 'opt_out_keyword' | 'opt_out_button' | undefined;
     if (m.type === 'button') {
       const b = (m.button ?? {}) as Value;
@@ -185,8 +186,23 @@ export class MessagesHandler implements WebhookFieldHandler {
     );
     if (created) this.logger.log(`opt-out de ${maskPhone(n.e164)} (${reason})`);
   }
+
+  private async markReply(ctx: WebhookHandlerContext, from: string) {
+    const n = normalizePhone(`+${from.replace(/\D/g, '')}`);
+    if (!n.ok) return;
+    const hash = hashPhone(n.e164, this.config.PHONE_HASH_PEPPER, ctx.tenantId);
+    await ctx.tx.execute(sql`
+      update campaign_recipients set replied_at = now()
+       where id = (select r.id from campaign_recipients r join contacts c on c.id = r.contact_id
+                    where c.tenant_id = ${ctx.tenantId} and c.phone_hash = ${hash}
+                      and r.sent_at > now() - ${REPLY_WINDOW}::interval
+                    order by r.sent_at desc limit 1)
+         and replied_at is null`);
+  }
 }
 
+/** Resposta: marca o disparo mais recente (últimas 72 h) que o contato recebeu. */
+const REPLY_WINDOW = '72 hours';
 /** `user_preferences` (§3.3): usuário parou as mensagens de marketing pelo próprio WhatsApp. */
 @Injectable()
 export class UserPreferencesHandler implements WebhookFieldHandler {

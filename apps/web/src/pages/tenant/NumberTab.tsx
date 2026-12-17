@@ -17,17 +17,10 @@ import {
 } from '../../components/ui';
 import { api, fieldErrors } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { formatDateTime, formatPhone } from '../../lib/format';
+import { formatDateTime, formatMillis, formatPhone } from '../../lib/format';
 import { phoneStatus, registrationStatus } from '../../lib/labels';
 import { usePaths } from '../../lib/paths';
-import {
-  allWabas,
-  connectedPhones,
-  keys,
-  tenantPath,
-  useAssets,
-  useTenantNumber,
-} from '../../lib/queries';
+import { allWabas, keys, tenantPath, useAssets, useTenantNumber } from '../../lib/queries';
 import type { InventoryNumber, TenantNumber } from '../../lib/types';
 
 const STEP_INDEX: Record<string, number> = {
@@ -160,7 +153,7 @@ function RegistrationSteps({ tenantId, data }: { tenantId: string; data: TenantN
   if (!phone) return null;
   const step = phone.registrationStatus ?? 'added';
   const base = `/phone-numbers/${phone.id}`;
-  const canAct = can('numbers.assign');
+  const canAct = can('numbers.register');
   // Número da Twilio: só recebe ligação, e a plataforma atende e confirma o código sozinha.
   const auto = data.assignment?.providerKind === 'twilio';
   const cr = data.codeRequest;
@@ -306,80 +299,226 @@ function RegistrationSteps({ tenantId, data }: { tenantId: string; data: TenantN
   );
 }
 
-export function NumberTab({ tenantId }: { tenantId: string }) {
-  const { can } = useAuth();
-  const num = useTenantNumber(tenantId);
+/** D-25: o cliente compra o próximo número do estoque; a 1ª mensalidade sai da carteira. */
+function BuyForm({
+  tenantId,
+  data,
+  retry,
+}: {
+  tenantId: string;
+  data: TenantNumber;
+  retry?: boolean;
+}) {
+  const paths = usePaths();
   const assets = useAssets(tenantId);
+  const wabas = allWabas(assets.data);
+  const [wabaId, setWabaId] = useState('');
+  const [verifiedName, setVerifiedName] = useState('');
+  const action = useNumberAction(tenantId);
+  const errs = fieldErrors(action.error);
+  const chosenWaba = wabaId || (wabas.length === 1 ? (wabas[0]?.id ?? '') : '');
+  const { limit, priceMillis, stockAvailable } = data;
+  const full = !retry && limit.max !== null && limit.used >= limit.max;
+
+  if (assets.isPending) return <Loading />;
+  if (wabas.length === 0) {
+    return (
+      <Alert tone="warn" title="Conecte o seu WhatsApp primeiro">
+        O número entra na sua conta do WhatsApp Business.{' '}
+        <Link className="font-medium underline" to={paths.section(tenantId, 'whatsapp')}>
+          Ir para WhatsApp
+        </Link>
+      </Alert>
+    );
+  }
+  if (priceMillis === null && !retry) {
+    return (
+      <Alert tone="info" title="Escolha um plano para comprar números">
+        A compra de números libera com um plano ativo.
+      </Alert>
+    );
+  }
+  if (full) {
+    return (
+      <Alert tone="info" title={`Seu plano permite até ${limit.max} números`}>
+        Você já usa {limit.used}. Mude de plano para ter mais.
+      </Alert>
+    );
+  }
+  if (!stockAvailable && !retry) {
+    return (
+      <Alert tone="info" title="Sem números disponíveis agora">
+        Estamos repondo o estoque. Tente de novo mais tarde ou conecte um número seu pela página
+        WhatsApp.
+      </Alert>
+    );
+  }
+
+  const price = priceMillis && priceMillis > 0 && !retry ? formatMillis(priceMillis) : null;
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        action.mutate({
+          path: '/number/buy',
+          body: { wabaId: chosenWaba, verifiedName: verifiedName.trim() },
+        });
+      }}
+      className="space-y-4"
+    >
+      <p className="text-sm text-muted">
+        {retry
+          ? 'O número já é seu; falta terminar de colocá-lo na sua conta. Não há nova cobrança.'
+          : price
+            ? `Mensalidade de ${price} por número. A primeira sai do seu saldo agora.`
+            : 'Sem mensalidade no seu plano.'}{' '}
+        A Meta liga para o número com o código e o painel ativa sozinho.
+      </p>
+      {wabas.length > 1 && (
+        <Field label="Conta do WhatsApp" htmlFor="b-waba" error={errs.wabaId}>
+          <Select
+            id="b-waba"
+            required
+            value={chosenWaba}
+            onChange={(e) => setWabaId(e.target.value)}
+          >
+            <option value="">Escolha…</option>
+            {wabas.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name ?? w.metaWabaId}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      <Field
+        label="Nome que aparece no WhatsApp"
+        htmlFor="b-name"
+        error={errs.verifiedName}
+        hint="Normalmente o nome da sua empresa. A Meta revisa esse nome."
+      >
+        <Input
+          id="b-name"
+          required
+          minLength={3}
+          maxLength={120}
+          value={verifiedName}
+          onChange={(e) => setVerifiedName(e.target.value)}
+        />
+      </Field>
+      {action.error && <ErrorAlert error={action.error} />}
+      <Button type="submit" size="lg" loading={action.isPending} disabled={!chosenWaba}>
+        {retry ? 'Tentar de novo' : price ? `Comprar número por ${price}/mês` : 'Adicionar número'}
+      </Button>
+    </form>
+  );
+}
+
+const RECENT_MS = 10 * 60_000;
+
+export function NumberTab({ tenantId }: { tenantId: string }) {
+  const { can, kind } = useAuth();
+  const isCustomer = kind === 'customer';
+  const num = useTenantNumber(tenantId);
 
   if (num.isPending) return <Loading />;
   if (num.error) return <ErrorAlert error={num.error} retry={() => num.refetch()} />;
-  const { assignment, phoneNumber } = num.data;
-  const shared = connectedPhones(assets.data).filter(
-    (p) => !p.registrationStatus && p.status !== 'disconnected',
-  );
+  const d = num.data;
+  const { assignment, phoneNumber } = d;
+  const registered = phoneNumber?.registrationStatus === 'registered';
+  // mostra a ativação enquanto não termina (e por alguns minutos depois, para confirmar)
+  const showActivation =
+    !!assignment &&
+    (!registered ||
+      (!!phoneNumber?.registeredAt &&
+        Date.now() - new Date(phoneNumber.registeredAt).getTime() < RECENT_MS));
+  const inActivation = !!assignment && !registered;
+  const limitText =
+    d.limit.max === null
+      ? `${d.limit.used} em uso`
+      : `${d.limit.used} de ${d.limit.max} do plano em uso`;
 
-  if (!assignment) {
-    return (
-      <div className="space-y-6">
-        {shared.length > 0 && (
-          <Alert tone="info" title="Este cliente já tem número próprio">
-            O número {shared[0]?.displayPhoneNumber ?? formatPhone(shared[0]?.phoneE164)} veio junto
-            com a conta do WhatsApp do cliente. Só é possível um número ativo por cliente.
-          </Alert>
-        )}
-        {shared.length === 0 && (
+  return (
+    <div className="space-y-6">
+      {d.numbers.length > 0 && (
+        <Card
+          title={isCustomer ? 'Números comprados' : 'Números do estoque com este cliente'}
+          description={limitText}
+        >
+          <ul className="divide-y divide-line">
+            {d.numbers.map((n) => (
+              <li
+                key={n.assignmentId}
+                className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+              >
+                <div>
+                  <p className="text-sm font-medium text-fg">{formatPhone(n.phoneE164)}</p>
+                  <p className="text-xs text-muted">Desde {formatDateTime(n.assignedAt)}</p>
+                </div>
+                <StatusBadge
+                  label={
+                    n.phoneNumberId
+                      ? registrationStatus(n.registrationStatus)
+                      : { text: 'Entrando na conta', tone: 'warn' }
+                  }
+                />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {assignment && showActivation && (
+        <Card
+          title={`Ativação do ${formatPhone(phoneNumber?.phoneE164 ?? assignment.phoneE164)}`}
+          description="Siga os passos na ordem. Cada passo fala com a Meta na hora."
+        >
+          {phoneNumber ? (
+            <div className="space-y-5">
+              <DefinitionList
+                items={[
+                  ['Nome no WhatsApp', phoneNumber.verifiedName ?? '—'],
+                  ['Situação', <StatusBadge key="s" label={phoneStatus(phoneNumber.status)} />],
+                ]}
+              />
+              <RegistrationSteps tenantId={tenantId} data={d} />
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <Alert tone="warn" title="O número ainda não entrou na conta do WhatsApp">
+                A etapa de adicionar o número na Meta não terminou. Tente de novo.
+              </Alert>
+              {can('numbers.assign') && <AssignForm tenantId={tenantId} retry />}
+              {isCustomer && can('numbers.register') && (
+                <BuyForm tenantId={tenantId} data={d} retry />
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {!inActivation &&
+        (isCustomer ? (
+          can('numbers.register') && (
+            <Card
+              title="Comprar um número"
+              description="Um número novo, já pronto para a API oficial, entra na sua conta do WhatsApp. Se preferir usar um número seu, conecte pela página WhatsApp."
+            >
+              <BuyForm tenantId={tenantId} data={d} />
+            </Card>
+          )
+        ) : (
           <Card
             title="Atribuir um número do estoque"
-            description="Use quando o cliente não tem número próprio: um número do seu estoque é adicionado à conta do WhatsApp dele."
+            description={`Um número do estoque entra na conta do WhatsApp do cliente. ${limitText}.`}
           >
             {can('numbers.assign') ? (
               <AssignForm tenantId={tenantId} />
             ) : (
-              <p className="text-sm text-muted">Nenhum número atribuído a este cliente.</p>
+              <p className="text-sm text-muted">Só a equipe atribui números do estoque.</p>
             )}
           </Card>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-6">
-      <Card title="Número do cliente">
-        <DefinitionList
-          items={[
-            ['Telefone', formatPhone(phoneNumber?.phoneE164 ?? assignment.phoneE164)],
-            ['Nome no WhatsApp', phoneNumber?.verifiedName ?? '—'],
-            [
-              'Situação',
-              phoneNumber ? <StatusBadge key="s" label={phoneStatus(phoneNumber.status)} /> : '—',
-            ],
-            [
-              'Registro',
-              <StatusBadge
-                key="r"
-                label={registrationStatus(phoneNumber?.registrationStatus ?? null)}
-              />,
-            ],
-            ['Atribuído em', formatDateTime(assignment.assignedAt)],
-          ]}
-        />
-      </Card>
-      <Card
-        title="Ativação do número"
-        description="Siga os passos na ordem. Cada passo fala com a Meta na hora."
-      >
-        {phoneNumber ? (
-          <RegistrationSteps tenantId={tenantId} data={num.data} />
-        ) : (
-          <div className="space-y-4">
-            <Alert tone="warn" title="O número ainda não entrou na conta do cliente">
-              A etapa de adicionar o número na Meta não terminou. Tente de novo.
-            </Alert>
-            {can('numbers.assign') && <AssignForm tenantId={tenantId} retry />}
-          </div>
-        )}
-      </Card>
+        ))}
     </div>
   );
 }

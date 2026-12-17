@@ -598,6 +598,24 @@ A fonte da verdade é `packages/db/migrations/0009_saas_accounts.sql`; aqui fica
 | `email_tokens`, `recovery_codes` | Códigos de confirmação de e-mail e de troca de senha (hash, validade, tentativas) | não (por usuário) |
 | `email_outbox` | Fila de e-mails enviada por um processador | não |
 
+### 4.11 F1 disparo completo (migrations 0010–0013, D-24/D-25)
+
+Fontes da verdade: `packages/db/migrations/0010_dispatch_full.sql` … `0013_numbers_per_plan.sql`.
+
+| Tabela / coluna | Para quê | RLS |
+|---|---|---|
+| `campaigns.status` + `scheduled` | Disparo agendado (audiência congelada até a hora marcada) | sim |
+| `campaigns.scheduled_at`, `batch_size`, `batch_interval_minutes`, `daily_cap`, `window_start_hour`, `window_end_hour` | Agendamento, ondas (N a cada M min), teto por dia e janela de horário (America/Sao_Paulo) | sim |
+| `campaigns.template_b_id`, `ab_split` | Teste A/B entre modelos (porcentagem que recebe B) | sim |
+| `campaigns.message_price_millis`, `reserved_millis`, `charged_count` | Preço congelado ao iniciar, reserva aberta na carteira e mensagens já cobradas | sim |
+| `campaigns.template_params` (jsonb, 0011) | Mídia do cabeçalho (link https), fim do link de botões URL e cupom (docs/10 §12.1) | sim |
+| `campaign_numbers (campaign_id, phone_number_id)` | Números da operação: modelo resolvido na WABA de cada número, teto opcional, pausa por número | sim |
+| `campaign_recipients.phone_number_id`, `variant`, `replied_at` | Número que enviou, variante do A/B e resposta recebida (até 72 h) | sim |
+| `phone_numbers.tags` | Etiquetas livres do cliente | sim |
+| `whatsapp_accounts.standby_connection_id` (0012) | Conexão reserva da MESMA WABA (outro token do cliente); o motor troca sozinho se a principal cair (`waba.failover` na auditoria) | sim |
+| índice `number_assignments_one_per_tenant` removido (0013) | D-24: vários números por cliente, limitados pelo `limits.numbers` do plano; continua um cliente por número do estoque | sim |
+| `plans.number_price_millis` (0013) | D-25: mensalidade de número comprado conosco; a 1ª sai da carteira na compra | não (global) |
+
 ## 5. Row-Level Security
 
 ```sql

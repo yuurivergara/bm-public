@@ -449,20 +449,7 @@ export class MetaAssetsApi {
         template: {
           name: input.name,
           language: { code: input.language },
-          ...(input.bodyParameters.length
-            ? {
-                components: [
-                  {
-                    type: 'body',
-                    parameters: input.bodyParameters.map((p) => ({
-                      type: 'text',
-                      ...(p.name ? { parameter_name: p.name } : {}),
-                      text: p.text,
-                    })),
-                  },
-                ],
-              }
-            : {}),
+          ...(templateComponents(input).length ? { components: templateComponents(input) } : {}),
         },
       },
     });
@@ -476,7 +463,10 @@ export class MetaAssetsApi {
   }
 }
 
-/** Template com variáveis só no corpo (cabeçalho com mídia/variável e botões com parâmetro: ⚠️ a validar). */
+/**
+ * Template com variáveis no corpo, mídia no cabeçalho (por link) e botões de link com variável ou de
+ * copiar código (docs/10 §12 e §12.1). Variável no cabeçalho de texto, carrossel e oferta: ⚠️ a validar.
+ */
 export interface SendTemplateInput {
   /** E.164 com "+" (recomendação da Meta). */
   to: string;
@@ -484,6 +474,52 @@ export interface SendTemplateInput {
   language: string;
   /** Em ordem ({{1}}, {{2}}…) ou nomeados (`name` = parameter_name). */
   bodyParameters: { name?: string; text: string }[];
+  /** Mídia do cabeçalho: objeto de mídia com `link` (a Meta aceita `id` ou `link`). */
+  header?: { type: 'image' | 'video' | 'document'; link: string };
+  /** Botões com parâmetro; `index` é a posição do botão no template. */
+  buttons?: (
+    | { subType: 'url'; index: number; text: string }
+    | { subType: 'copy_code'; index: number; couponCode: string }
+  )[];
+}
+
+/** `template.components` do envio, na ordem cabeçalho, corpo, botões. */
+export function templateComponents(input: SendTemplateInput): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  if (input.header) {
+    out.push({
+      type: 'header',
+      parameters: [{ type: input.header.type, [input.header.type]: { link: input.header.link } }],
+    });
+  }
+  if (input.bodyParameters.length) {
+    out.push({
+      type: 'body',
+      parameters: input.bodyParameters.map((p) => ({
+        type: 'text',
+        ...(p.name ? { parameter_name: p.name } : {}),
+        text: p.text,
+      })),
+    });
+  }
+  for (const b of input.buttons ?? []) {
+    out.push(
+      b.subType === 'url'
+        ? {
+            type: 'button',
+            sub_type: 'url',
+            index: String(b.index),
+            parameters: [{ type: 'text', text: b.text }],
+          }
+        : {
+            type: 'button',
+            sub_type: 'copy_code',
+            index: String(b.index),
+            parameters: [{ type: 'coupon_code', coupon_code: b.couponCode }],
+          },
+    );
+  }
+  return out;
 }
 
 export interface SendMessageResult {

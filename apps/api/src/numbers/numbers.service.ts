@@ -26,6 +26,8 @@ import {
   normalizePhone,
 } from '@bm/shared';
 import { HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BillingService } from '../billing/billing.service';
+import { lockWallet, walletBalance } from '../campaigns/campaign-billing';
 import { AppError } from '../common/http';
 import { metaWriteError } from '../common/meta-errors';
 import type { RequestContext } from '../common/request-context';
@@ -35,7 +37,7 @@ import { DB, KEY_PROVIDER, META_CLIENT } from '../core/tokens';
 import { TwilioApiError } from './twilio';
 import { TwilioService } from './twilio.service';
 
-const { and, asc, desc, eq, inArray, isNull, ne, or, lte, sql } = orm;
+const { and, asc, desc, eq, inArray, isNull, or, lte, sql } = orm;
 
 export interface ProviderInput {
   name: string;
@@ -55,6 +57,15 @@ export interface PurchaseInput {
   monthlyCostBrl: number;
   notes?: string | null;
 }
+
+/** Qual número detalhar na resposta (o recém-mexido). */
+export interface Focus {
+  assignmentId?: string;
+  phoneId?: string;
+}
+
+/** Compra pelo cliente (D-25): sempre o próximo do estoque. */
+export type BuyInput = Omit<AssignInput, 'inventoryId'>;
 
 export interface AssignInput {
   /** WABA local (uuid) que receberá o número. */
@@ -85,6 +96,7 @@ export class NumbersService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly audit: AuditService,
     private readonly twilio: TwilioService,
+    private readonly billing: BillingService,
   ) {}
 
   // ------------------------------------------------------------------ provedores
@@ -353,52 +365,88 @@ export class NumbersService {
 
   // ------------------------------------------------------------------ atribuição (D-13)
 
-  /** Situação do número do cliente: atribuição ativa + número na WABA + estado do registro. */
-  async tenantNumber(tenantId: string) {
+  /**
+   * Números do cliente (D-24: vários, até o limite do plano) e o que está em ativação: atribuição +
+   * número na WABA + estado do registro. `focus` escolhe qual detalhar (o recém-mexido).
+   */
+  async tenantNumber(tenantId: string, focus: Focus = {}) {
     await this.requireTenant(tenantId);
-    return withTenant(this.handle.db, tenantId, (tx) => this.currentView(tx));
+    return withTenant(this.handle.db, tenantId, (tx) => this.currentView(tx, tenantId, focus));
+  }
+
+  /**
+   * Compra pelo próprio cliente (D-25): pega o próximo número do estoque, cobra a primeira
+   * mensalidade da carteira e adiciona à conta do WhatsApp dele. Sem estoque → 409 (a equipe
+   * repõe; compra direta no provedor fica com a equipe, que paga o número).
+   */
+  async buy(tenantId: string, input: BuyInput, ctx: RequestContext) {
+    const [t] = await this.handle.db
+      .select({ approvalStatus: tenants.approvalStatus })
+      .from(tenants)
+      .where(eq(tenants.id, tenantId));
+    if (!t) throw new NotFoundException('Cliente não encontrado');
+    if (t.approvalStatus !== 'approved') {
+      throw new AppError(
+        HttpStatus.CONFLICT,
+        'tenant_not_approved',
+        'Sua empresa ainda está em análise. A compra de números libera assim que for aprovada.',
+      );
+    }
+    return this.assign(tenantId, input, ctx, { charge: true });
   }
 
   /**
    * Atribui um número do estoque e o adiciona à WABA do cliente na Meta. Idempotente: repetir a
    * chamada depois de uma falha na Meta retoma do ponto em que parou, sem duplicar ativos.
    */
-  async assign(tenantId: string, input: AssignInput, ctx: RequestContext) {
+  async assign(
+    tenantId: string,
+    input: AssignInput,
+    ctx: RequestContext,
+    opts: { charge?: boolean } = {},
+  ) {
     await this.requireTenant(tenantId);
 
     const assignment = await this.handle.db.transaction(async (tx) => {
       await setTenantContext(tx, tenantId);
       const waba = await this.wabaWithToken(tx, input.wabaId);
 
-      const [active] = await tx
-        .select()
+      // Um número em ativação por vez: repetir (ex.: depois de falha na Meta) retoma o mesmo, sem
+      // comprar outro. Só depois de ativo dá para pedir o próximo.
+      const actives = await tx
+        .select({
+          a: numberAssignments,
+          registrationStatus: phoneNumbers.registrationStatus,
+        })
         .from(numberAssignments)
+        .leftJoin(phoneNumbers, eq(phoneNumbers.id, numberAssignments.phoneNumberId))
         .where(isNull(numberAssignments.releasedAt))
-        .limit(1);
-      if (active) {
-        if (input.inventoryId && active.inventoryId !== input.inventoryId) {
+        .orderBy(asc(numberAssignments.assignedAt));
+      const pending = actives.find(
+        (r) => !r.a.phoneNumberId || r.registrationStatus !== 'registered',
+      );
+      if (pending) {
+        if (input.inventoryId && pending.a.inventoryId !== input.inventoryId) {
           throw new AppError(
             HttpStatus.CONFLICT,
-            'tenant_has_number',
-            'O cliente já tem um número atribuído (D-13: um número ativo por cliente)',
+            'number_in_activation',
+            'Termine de ativar o número em andamento antes de adicionar outro',
           );
         }
-        return { ...active, waba };
+        return { ...pending.a, waba };
       }
+      // o número pedido já está com este cliente (e ativo): nada a fazer
+      const same = actives.find((r) => r.a.inventoryId === input.inventoryId);
+      if (input.inventoryId && same) return { ...same.a, waba };
 
-      // D-13 também vale para número compartilhado por parceria
-      const [otherPhone] = await tx
-        .select({ id: phoneNumbers.id })
-        .from(phoneNumbers)
-        .where(ne(phoneNumbers.status, 'disconnected'))
-        .limit(1);
-      if (otherPhone) {
-        throw new AppError(
-          HttpStatus.CONFLICT,
-          'tenant_has_number',
-          'O cliente já tem um número ativo na WABA (D-13: um número ativo por cliente)',
-        );
-      }
+      // D-24: vários números, até o limite `numbers` do plano
+      const [used] = [
+        ...(await tx.execute<{ n: number }>(sql`
+          select (select count(*) from phone_numbers where status <> 'disconnected')::int
+               + (select count(*) from number_assignments
+                   where released_at is null and phone_number_id is null)::int as n`)),
+      ];
+      await this.billing.assertWithinLimit(tx, tenantId, 'numbers', used?.n ?? 0);
 
       const [inv] = await tx
         .select()
@@ -427,6 +475,39 @@ export class NumbersService {
             : 'Não há número disponível no estoque',
         );
       }
+      let charged = 0;
+      if (opts.charge) {
+        const [plan] = [
+          ...(await tx.execute<{ price: number }>(sql`
+            select p.number_price_millis as price
+              from subscriptions s join plans p on p.id = s.plan_id
+             where s.tenant_id = ${tenantId} and s.status in ('trial', 'active')`)),
+        ];
+        if (!plan) {
+          throw new AppError(
+            HttpStatus.CONFLICT,
+            'no_plan',
+            'Sua conta ainda não tem um plano ativo. Escolha um plano para comprar números.',
+          );
+        }
+        charged = Number(plan.price);
+        if (charged > 0) {
+          await lockWallet(tx, tenantId);
+          const balance = await walletBalance(tx, tenantId);
+          if (balance < charged) {
+            throw new AppError(
+              HttpStatus.CONFLICT,
+              'insufficient_balance',
+              'Saldo insuficiente para a primeira mensalidade do número. Faça uma recarga.',
+              { needed: charged, balance },
+            );
+          }
+          await tx.execute(sql`
+            insert into wallet_ledger (tenant_id, kind, amount_millis, note, created_by)
+            values (${tenantId}, 'debit', ${-charged},
+                    ${`Número ${maskPhone(inv.phoneE164)}: primeira mensalidade`}, ${ctx.userId ?? null})`);
+        }
+      }
       await tx
         .update(numberInventory)
         .set({ status: 'verifying', quarantineUntil: null, updatedAt: new Date() })
@@ -443,7 +524,12 @@ export class NumbersService {
           entityType: 'number_assignment',
           entityId: row.id,
           tenantId,
-          after: { inventoryId: inv.id, phone: maskPhone(inv.phoneE164), wabaId: input.wabaId },
+          after: {
+            inventoryId: inv.id,
+            phone: maskPhone(inv.phoneE164),
+            wabaId: input.wabaId,
+            ...(opts.charge ? { boughtByCustomer: true, chargedMillis: charged } : {}),
+          },
         },
         tx,
       );
@@ -460,7 +546,7 @@ export class NumbersService {
         ctx,
       );
     }
-    return this.tenantNumber(tenantId);
+    return this.tenantNumber(tenantId, { assignmentId: assignment.id });
   }
 
   /** Passo 1 do registro: adiciona o número à WABA (POST /{waba-id}/phone_numbers). */
@@ -553,7 +639,7 @@ export class NumbersService {
       // §10.2: 136024 = número já verificado → pula direto para o registro
       if (err instanceof MetaApiError && err.code === 136024) {
         await this.setStep(tenantId, phoneId, 'code_verified', ctx, 'number.already_verified', {});
-        return this.tenantNumber(tenantId);
+        return this.tenantNumber(tenantId, { phoneId });
       }
       await this.callMeta(tenantId, phoneId, () => Promise.reject(err));
     }
@@ -561,7 +647,7 @@ export class NumbersService {
       method: input.method,
     });
     if (twilioInv) await this.openCodeRequest(tenantId, phoneId, twilioInv.id, input.language);
-    return this.tenantNumber(tenantId);
+    return this.tenantNumber(tenantId, { phoneId });
   }
 
   /** Estoque da Twilio por trás do número (undefined = fornecedor manual). */
@@ -610,7 +696,7 @@ export class NumbersService {
       this.meta.withToken(p.token, p.appSecret).verifyCode(p.metaPhoneNumberId, code),
     );
     await this.setStep(tenantId, phoneId, 'code_verified', ctx, 'number.verify_code', {});
-    return this.tenantNumber(tenantId);
+    return this.tenantNumber(tenantId, { phoneId });
   }
 
   /**
@@ -662,7 +748,7 @@ export class NumbersService {
         tx,
       );
     });
-    return this.tenantNumber(tenantId);
+    return this.tenantNumber(tenantId, { phoneId });
   }
 
   // ------------------------------------------------------------------ liberação (offboarding)
@@ -671,16 +757,27 @@ export class NumbersService {
    * Libera o número do cliente: desregistra na Meta (melhor esforço), encerra a atribuição e
    * põe o número em quarentena (FR-NUM-05). Não existe "mover" número entre clientes ativos.
    */
-  async release(tenantId: string, reason: string, ctx: RequestContext) {
+  async release(tenantId: string, reason: string, ctx: RequestContext, assignmentId?: string) {
     await this.requireTenant(tenantId);
-    const current = await withTenant(this.handle.db, tenantId, async (tx) => {
-      const [a] = await tx
+    const actives = await withTenant(this.handle.db, tenantId, (tx) =>
+      tx
         .select()
         .from(numberAssignments)
-        .where(isNull(numberAssignments.releasedAt))
-        .limit(1);
-      return a;
-    });
+        .where(
+          and(
+            isNull(numberAssignments.releasedAt),
+            assignmentId ? eq(numberAssignments.id, assignmentId) : undefined,
+          ),
+        ),
+    );
+    if (!assignmentId && actives.length > 1) {
+      throw new AppError(
+        HttpStatus.BAD_REQUEST,
+        'assignment_required',
+        'O cliente tem mais de um número: diga qual liberar (assignmentId)',
+      );
+    }
+    const current = actives[0];
     if (!current) {
       throw new AppError(
         HttpStatus.NOT_FOUND,
@@ -740,18 +837,59 @@ export class NumbersService {
 
   // ------------------------------------------------------------------ apoio
 
-  private async currentView(tx: Tx) {
-    const [a] = await tx
+  private async currentView(tx: Tx, tenantId: string, focus: Focus) {
+    const rows = await tx
       .select({
         assignmentId: numberAssignments.id,
         inventoryId: numberAssignments.inventoryId,
         assignedAt: numberAssignments.assignedAt,
         phoneNumberId: numberAssignments.phoneNumberId,
+        phoneE164: numberInventory.phoneE164,
+        registrationStatus: phoneNumbers.registrationStatus,
+        status: phoneNumbers.status,
       })
       .from(numberAssignments)
+      .innerJoin(numberInventory, eq(numberInventory.id, numberAssignments.inventoryId))
+      .leftJoin(phoneNumbers, eq(phoneNumbers.id, numberAssignments.phoneNumberId))
       .where(isNull(numberAssignments.releasedAt))
-      .limit(1);
-    if (!a) return { assignment: null, phoneNumber: null, codeRequest: null };
+      .orderBy(asc(numberAssignments.assignedAt));
+    const [extra] = [
+      ...(await tx.execute<{
+        used: number;
+        max: number | null;
+        price: number | null;
+        stock: boolean;
+      }>(sql`
+        select (select count(*) from phone_numbers where status <> 'disconnected')::int
+             + (select count(*) from number_assignments
+                 where released_at is null and phone_number_id is null)::int as used,
+               (p.limits->>'numbers')::int as max, p.number_price_millis as price,
+               exists (select 1 from number_inventory i
+                        where i.status = 'available'
+                           or (i.status = 'quarantine' and i.quarantine_until <= now())) as stock
+          from (select 1) x
+          left join subscriptions s on s.tenant_id = ${tenantId} and s.status in ('trial', 'active')
+          left join plans p on p.id = s.plan_id`)),
+    ];
+    const summary = {
+      numbers: rows.map(({ inventoryId: _i, ...r }) => r),
+      limit: { used: extra?.used ?? 0, max: extra?.max ?? null },
+      /** D-25: mensalidade de cada número comprado conosco (null = sem plano) */
+      priceMillis: extra?.price === null || extra?.price === undefined ? null : Number(extra.price),
+      stockAvailable: !!extra?.stock,
+    };
+    // detalha o número em foco; senão o primeiro que ainda não terminou a ativação
+    const a =
+      rows.find((r) =>
+        focus.assignmentId
+          ? r.assignmentId === focus.assignmentId
+          : focus.phoneId
+            ? r.phoneNumberId === focus.phoneId
+            : false,
+      ) ??
+      rows.find((r) => r.registrationStatus !== 'registered') ??
+      rows.at(-1);
+    if (!a) return { assignment: null, phoneNumber: null, codeRequest: null, ...summary };
     const [inv] = await tx
       .select({
         phoneE164: numberInventory.phoneE164,
@@ -793,7 +931,10 @@ export class NumbersService {
       : [];
     return {
       assignment: {
-        ...a,
+        assignmentId: a.assignmentId,
+        inventoryId: a.inventoryId,
+        assignedAt: a.assignedAt,
+        phoneNumberId: a.phoneNumberId,
         phoneE164: inv?.phoneE164 ?? null,
         inventoryStatus: inv?.status ?? null,
         providerKind: inv?.providerKind ?? null,
@@ -801,6 +942,7 @@ export class NumbersService {
       phoneNumber: phone ?? null,
       /** Ligação de código (Twilio): a plataforma atende e confirma sozinha. */
       codeRequest: codeRequest ?? null,
+      ...summary,
     };
   }
 
