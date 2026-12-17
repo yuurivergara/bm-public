@@ -11,7 +11,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { RequirePermission } from '../auth/decorators';
+import { RequirePermission, TenantParam } from '../auth/decorators';
 import { ZodPipe } from '../common/http';
 import { Ctx, type RequestContext } from '../common/request-context';
 import { type TenantStatus, TenantsService } from './tenants.service';
@@ -93,6 +93,7 @@ const settingsSchema = z
   .strict();
 
 @Controller('tenants')
+@TenantParam('id')
 export class TenantsController {
   constructor(private readonly tenants: TenantsService) {}
 

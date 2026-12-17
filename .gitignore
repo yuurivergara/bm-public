@@ -10,3 +10,9 @@ coverage/
 
 # cópias de trabalho de agentes do Claude Code
 .claude/worktrees/
+
+# Prints e resultados dos testes de interface
+apps/e2e/test-results/
+apps/e2e/prints/
+apps/e2e/playwright-report/
+apps/site/dist-ssr

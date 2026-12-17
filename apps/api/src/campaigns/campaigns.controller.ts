@@ -51,8 +51,11 @@ export class CampaignsController {
 
   @Get('campaigns')
   @RequirePermission('campaigns.read')
-  list(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
-    return this.campaigns.list(tenantId);
+  list(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Query('projectId', new ParseUUIDPipe({ optional: true })) projectId?: string,
+  ) {
+    return this.campaigns.list(tenantId, projectId);
   }
 
   @Post('campaigns')

@@ -5,6 +5,7 @@ import { useAuth } from '../lib/auth';
 import { tenantStatus } from '../lib/labels';
 import { useTenant } from '../lib/queries';
 import type { Permission } from '../lib/types';
+import { CompanyBillingTab } from './admin/CompanyBilling';
 import { TenantCampaignsTab } from './tenant/CampaignsTab';
 import { ConnectionTab } from './tenant/ConnectionTab';
 import { ContactsTab } from './tenant/ContactsTab';
@@ -21,6 +22,7 @@ const TABS: { slug: string; label: string; permission: Permission }[] = [
   { slug: 'contatos', label: 'Contatos', permission: 'contacts.read' },
   { slug: 'opt-out', label: 'Opt-out', permission: 'contacts.read' },
   { slug: 'disparos', label: 'Disparos', permission: 'campaigns.read' },
+  { slug: 'cobranca', label: 'Cobrança', permission: 'platform.billing' },
 ];
 
 export function TenantDetailPage() {
@@ -39,7 +41,7 @@ export function TenantDetailPage() {
       <PageHeader
         back={
           <Link
-            to="/clientes"
+            to="/admin/clientes"
             className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
           >
             <IconBack className="size-4" /> Clientes
@@ -63,7 +65,7 @@ export function TenantDetailPage() {
             <li key={x.slug}>
               <NavLink
                 end
-                to={`/clientes/${tenantId}${x.slug ? `/${x.slug}` : ''}`}
+                to={`/admin/clientes/${tenantId}${x.slug ? `/${x.slug}` : ''}`}
                 className={cx(
                   '-mb-px block border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap',
                   current?.slug === x.slug
@@ -85,6 +87,7 @@ export function TenantDetailPage() {
       {current?.slug === 'contatos' && <ContactsTab tenantId={t.id} />}
       {current?.slug === 'opt-out' && <SuppressionsTab tenantId={t.id} />}
       {current?.slug === 'disparos' && <TenantCampaignsTab tenantId={t.id} />}
+      {current?.slug === 'cobranca' && <CompanyBillingTab tenantId={t.id} />}
     </>
   );
 }

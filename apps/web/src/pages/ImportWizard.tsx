@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { IconBack, IconFile, IconUpload } from '../components/icons';
 import {
   Alert,
@@ -35,6 +35,7 @@ import {
   previewFromText,
 } from '../lib/importing';
 import { LEGAL_BASIS_OPTIONS, ORIGIN_OPTIONS } from '../lib/labels';
+import { usePaths, useScopedTenantId } from '../lib/paths';
 import { keys, tenantPath, useTenant } from '../lib/queries';
 import type { ContactImport } from '../lib/types';
 
@@ -120,6 +121,7 @@ function ImportProgress({
   importId: string;
   onRestart: () => void;
 }) {
+  const paths = usePaths();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [listName, setListName] = useState<string>();
@@ -139,7 +141,7 @@ function ImportProgress({
     mutationFn: () => api.del(path),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.imports(tenantId) });
-      navigate(`/clientes/${tenantId}/contatos`);
+      navigate(paths.section(tenantId, 'contatos'));
     },
   });
   const d = imp.data;
@@ -224,14 +226,14 @@ function ImportProgress({
               {d.listId && (
                 <Link
                   className={buttonClass('primary', 'lg')}
-                  to={`/disparos/novo?cliente=${tenantId}&lista=${d.listId}`}
+                  to={paths.newCampaign(tenantId, d.listId)}
                 >
                   Fazer um disparo com esta lista
                 </Link>
               )}
               <Link
                 className={buttonClass('secondary', 'lg')}
-                to={`/clientes/${tenantId}/contatos`}
+                to={paths.section(tenantId, 'contatos')}
               >
                 Ver listas
               </Link>
@@ -347,7 +349,8 @@ function ImportProgress({
 }
 
 export function ImportWizardPage() {
-  const { tenantId = '' } = useParams();
+  const paths = usePaths();
+  const tenantId = useScopedTenantId();
   const [params, setParams] = useSearchParams();
   const tenant = useTenant(tenantId);
   const importId = params.get('importacao');
@@ -382,7 +385,7 @@ export function ImportWizardPage() {
 
   const back = (
     <Link
-      to={`/clientes/${tenantId}/contatos`}
+      to={paths.section(tenantId, 'contatos')}
       className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
     >
       <IconBack className="size-4" /> {tenant.data.name}

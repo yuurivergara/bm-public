@@ -107,7 +107,7 @@ export class OnboardingService {
       );
       return row;
     });
-    const url = `${(this.config.PUBLIC_BASE_URL ?? baseUrl).replace(/\/+$/, '')}/connect/${token}`;
+    const url = `${(this.config.PUBLIC_BASE_URL ?? baseUrl).replace(/\/+$/, '')}/app/connect/${token}`;
     return { id: link.id, url, status: 'pending' as const, expiresAt, createdAt: link.createdAt };
   }
 

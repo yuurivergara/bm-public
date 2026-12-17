@@ -1,11 +1,23 @@
-import type { Role } from '@bm/shared';
+import type { MemberRole, Role } from '@bm/shared';
 import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 
+export interface Membership {
+  tenantId: string;
+  role: MemberRole;
+  tenantName: string;
+  approvalStatus: string;
+  tenantStatus: string;
+}
+
 export interface AuthInfo {
   userId: string;
+  /** Papel na plataforma (só vale para kind = 'platform'). */
   role: Role;
   sessionId: string;
+  kind: 'platform' | 'customer';
+  /** Empresas do usuário de cliente (vazio para a equipe da plataforma). */
+  memberships: Membership[];
 }
 
 export interface RequestContext {

@@ -12,7 +12,8 @@
     "lint": "biome check .",
     "format": "biome format --write .",
     "db:migrate": "pnpm --filter @bm/db migrate",
-    "dev:api": "pnpm --filter @bm/api dev"
+    "dev:api": "pnpm --filter @bm/api dev",
+    "e2e": "pnpm --filter @bm/e2e e2e"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",

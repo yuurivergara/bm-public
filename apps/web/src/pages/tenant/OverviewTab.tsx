@@ -64,7 +64,7 @@ export function OverviewTab({ tenant }: { tenant: Tenant }) {
   const hasConnection = phones.some((p) => p.status === 'connected');
   const hasTemplate = (templates.data ?? []).some((t) => t.status === 'APPROVED');
   const hasList = (lists.data ?? []).some((l) => l.size > 0);
-  const base = `/clientes/${tenant.id}`;
+  const base = `/admin/clientes/${tenant.id}`;
 
   return (
     <div className="grid gap-6 lg:grid-cols-5">
@@ -124,7 +124,7 @@ export function OverviewTab({ tenant }: { tenant: Tenant }) {
                 hasConnection && hasTemplate && hasList && can('campaigns.write') ? (
                   <Link
                     className="text-sm font-medium text-accent hover:underline"
-                    to={`/disparos/novo?cliente=${tenant.id}`}
+                    to={`/admin/disparos/novo?cliente=${tenant.id}`}
                   >
                     Novo disparo
                   </Link>

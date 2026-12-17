@@ -11,9 +11,25 @@ export interface User {
   lastLoginAt?: string | null;
 }
 
+export type ApprovalStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
+export type MemberRole = 'owner' | 'admin' | 'agent' | 'viewer';
+
+/** Empresa de um usuário de cliente (com as permissões dele nela). */
+export interface Membership {
+  tenantId: string;
+  role: MemberRole;
+  tenantName: string;
+  approvalStatus: ApprovalStatus;
+  tenantStatus: TenantStatus;
+  permissions: Permission[];
+}
+
 export interface Me {
   user: User;
+  kind: 'platform' | 'customer';
+  /** Permissões da equipe da plataforma (vazio para cliente: veja memberships). */
   permissions: Permission[];
+  memberships: Membership[];
 }
 
 export interface LoginResponse {
@@ -144,6 +160,7 @@ export interface TemplateComponent {
 
 export interface Template {
   id: string;
+  projectId?: string | null;
   wabaId: string;
   metaTemplateId: string | null;
   name: string;
@@ -190,6 +207,7 @@ export interface ContactImport {
 
 export interface ContactList {
   id: string;
+  projectId?: string | null;
   importId: string | null;
   name: string;
   size: number;
@@ -317,6 +335,7 @@ export interface CampaignCounts {
 
 export interface Campaign {
   id: string;
+  projectId?: string | null;
   name: string;
   status: CampaignStatus;
   pauseReason?: string | null;
@@ -365,4 +384,77 @@ export interface Capacity {
     qualityRating: string | null;
     throughput: string | number | null;
   }[];
+}
+
+// ------------------------------------------------------------------ área do cliente (SaaS)
+
+export type MonthlyVolume = 'ate-10k' | '10k-100k' | '100k-1m' | 'acima-1m';
+
+export interface CompanyProfile {
+  id: string;
+  name: string;
+  legalName: string | null;
+  cnpj: string | null;
+  website: string | null;
+  segment: string | null;
+  contactsOrigin: string | null;
+  monthlyVolume: MonthlyVolume | null;
+  contactPhone: string | null;
+  approvalStatus: ApprovalStatus;
+  approvalNote: string | null;
+  submittedAt: string | null;
+  approvedAt: string | null;
+}
+
+export type PlanLimitKey =
+  | 'numbers'
+  | 'users'
+  | 'contacts'
+  | 'lists'
+  | 'templates'
+  | 'automations'
+  | 'concurrentCampaigns';
+
+export interface Plan {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  priceMillis: number;
+  messagePriceMillis: number;
+  aiCreditsMonthly: number;
+  limits: Partial<Record<PlanLimitKey, number>>;
+  public: boolean;
+  active: boolean;
+  sortOrder: number;
+}
+
+export interface BillingSummary {
+  plan: Plan | null;
+  subscription: {
+    status: 'trial' | 'active' | 'past_due' | 'cancelled';
+    currentPeriodEnd: string | null;
+  } | null;
+  walletBalanceMillis: number;
+  aiCredits: number;
+  usage: Record<'numbers' | 'users' | 'contacts' | 'lists' | 'templates', number>;
+}
+
+export interface LedgerEntry {
+  id: string;
+  kind: 'topup' | 'debit' | 'reserve' | 'release' | 'adjust';
+  amountMillis: number;
+  note: string | null;
+  campaignId: string | null;
+  createdAt: string;
+}
+
+export type ProjectItemKind = 'phone_number' | 'list' | 'template' | 'campaign';
+
+export interface Project {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: string;
+  items: Record<ProjectItemKind, number>;
 }

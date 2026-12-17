@@ -5,13 +5,15 @@ import { buttonClass, EmptyState, ErrorAlert, Loading } from '../../components/u
 import { isNotFound } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { sortCampaigns } from '../../lib/campaigns';
+import { usePaths } from '../../lib/paths';
 import { useCampaigns } from '../../lib/queries';
 
 export function TenantCampaignsTab({ tenantId }: { tenantId: string }) {
+  const paths = usePaths();
   const { can } = useAuth();
   const campaigns = useCampaigns(tenantId);
   const newLink = can('campaigns.write') && (
-    <Link className={buttonClass('primary')} to={`/disparos/novo?cliente=${tenantId}`}>
+    <Link className={buttonClass('primary')} to={paths.newCampaign(tenantId)}>
       <IconPlus className="size-4" /> Novo disparo
     </Link>
   );

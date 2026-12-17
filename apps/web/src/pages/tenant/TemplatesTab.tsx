@@ -22,6 +22,7 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, slugify } from '../../lib/format';
 import { templateCategory, templateStatus } from '../../lib/labels';
+import { usePaths } from '../../lib/paths';
 import { allWabas, keys, tenantPath, useAssets, useTemplates } from '../../lib/queries';
 import {
   BODY_MAX,
@@ -40,6 +41,7 @@ import {
 import type { Template } from '../../lib/types';
 
 function TemplateForm({ tenantId, onDone }: { tenantId: string; onDone: () => void }) {
+  const paths = usePaths();
   const qc = useQueryClient();
   const assets = useAssets(tenantId);
   const wabas = allWabas(assets.data);
@@ -98,7 +100,7 @@ function TemplateForm({ tenantId, onDone }: { tenantId: string; onDone: () => vo
     return (
       <Alert tone="warn" title="Conecte o WhatsApp do cliente primeiro">
         O modelo é criado na conta do WhatsApp do cliente.{' '}
-        <Link className="font-medium underline" to={`/clientes/${tenantId}/whatsapp`}>
+        <Link className="font-medium underline" to={paths.section(tenantId, 'whatsapp')}>
           Ir para Conexão WhatsApp
         </Link>
       </Alert>

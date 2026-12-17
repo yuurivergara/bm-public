@@ -9,6 +9,10 @@ import fastifyStatic from '@fastify/static';
 import { type DynamicModule, type LogLevel, Module, RequestMethod } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { AccountsController } from './accounts/accounts.controller';
+import { AccountsService } from './accounts/accounts.service';
+import { ApprovalsController, CompanyProfileController } from './approvals/approvals.controller';
+import { ApprovalsService } from './approvals/approvals.service';
 import { AssetsController } from './assets/assets.controller';
 import { AssetsService } from './assets/assets.service';
 import { MetaPoller } from './assets/meta-poller.service';
@@ -16,6 +20,12 @@ import { AuthController, authRateLimitSettings } from './auth/auth.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { AuthService } from './auth/auth.service';
 import { SessionService } from './auth/session.service';
+import {
+  PlatformBillingController,
+  PublicPlansController,
+  TenantBillingController,
+} from './billing/billing.controller';
+import { BillingService } from './billing/billing.service';
 import { CampaignEngine } from './campaigns/campaign-engine.service';
 import { CampaignsController } from './campaigns/campaigns.controller';
 import { CampaignsService } from './campaigns/campaigns.service';
@@ -28,6 +38,7 @@ import { ImportProcessor } from './contacts/import-processor.service';
 import { ImportsService } from './contacts/imports.service';
 import { CoreModule } from './core/core.module';
 import { HealthController } from './health/health.controller';
+import { MailService } from './mail/mail.service';
 import { NumberCodeService } from './numbers/number-code.service';
 import { NumbersController } from './numbers/numbers.controller';
 import { NumbersService } from './numbers/numbers.service';
@@ -35,6 +46,8 @@ import { TwilioService } from './numbers/twilio.service';
 import { TwilioVoiceController } from './numbers/twilio-voice.controller';
 import { ConnectController, OnboardingLinksController } from './onboarding/onboarding.controller';
 import { OnboardingService } from './onboarding/onboarding.service';
+import { ProjectsController } from './projects/projects.controller';
+import { ProjectsService } from './projects/projects.service';
 import { TEMPLATE_WEBHOOK_HANDLERS } from './templates/template-handlers';
 import { TemplatesController } from './templates/templates.controller';
 import { TemplatesService } from './templates/templates.service';
@@ -73,6 +86,13 @@ class AppModule {
       controllers: [
         HealthController,
         AuthController,
+        AccountsController,
+        CompanyProfileController,
+        ApprovalsController,
+        PublicPlansController,
+        PlatformBillingController,
+        TenantBillingController,
+        ProjectsController,
         UsersController,
         TenantsController,
         AssetsController,
@@ -88,6 +108,11 @@ class AppModule {
       providers: [
         SessionService,
         AuthService,
+        AccountsService,
+        ApprovalsService,
+        BillingService,
+        ProjectsService,
+        MailService,
         UsersService,
         TenantsService,
         WebhookIngestService,
@@ -132,36 +157,77 @@ function nestLogLevels(level: AppConfig['LOG_LEVEL']): LogLevel[] | false {
   return order.slice(0, idx + 1);
 }
 
-/** Caminhos que nunca caem no fallback do SPA (respondem 404 em JSON, como antes). */
+/** Caminhos que nunca caem no fallback (respondem 404 em JSON, como antes). */
 const NOT_SPA = /^\/(api|webhooks)(\/|$)|^\/(healthz|readyz)$/;
+const HAS_EXT = /\.[a-z0-9]+$/i;
+
+const cacheHeaders =
+  (dir: string) => (reply: { header: (k: string, v: string) => unknown }, path: string) => {
+    const immutable = path.startsWith(join(dir, 'assets'));
+    reply.header('cache-control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
+  };
 
 /**
- * Painel web (apps/web, build do Vite) servido pela própria API: mesma origem, sem container extra
- * (docs/02-arquitetura.md §1.4). Arquivos com hash em /assets ficam em cache longo; o index.html
- * nunca é cacheado. GET de rota desconhecida fora da API devolve o index.html (rotas do SPA).
+ * Site e painel servidos pela própria API (mesma origem, sem container extra; docs/02 §1.4):
+ * - `/` e as páginas do site (pré-renderizadas: /termos → termos/index.html) vêm de SITE_DIST_DIR;
+ * - `/app/*` é o painel (WEB_DIST_DIR) com fallback do SPA;
+ * - `/connect/:token` (links já enviados) e rotas antigas do painel redirecionam para `/app/...`.
+ * Arquivos com hash em /assets ficam em cache longo; HTML nunca é cacheado.
  */
-async function serveWebPanel(app: NestFastifyApplication, dir: string): Promise<boolean> {
-  if (!existsSync(join(dir, 'index.html'))) return false;
-  await app.register(fastifyStatic, {
-    root: dir,
-    prefix: '/',
-    wildcard: false,
-    cacheControl: false,
-    setHeaders: (reply, path) => {
-      const immutable = path.startsWith(join(dir, 'assets'));
-      reply.header('cache-control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
-    },
-  });
+async function serveFrontends(
+  app: NestFastifyApplication,
+  dirs: { siteDir: string; webDir: string },
+): Promise<void> {
+  const hasWeb = existsSync(join(dirs.webDir, 'index.html'));
+  const hasSite = existsSync(join(dirs.siteDir, 'index.html'));
+  if (!hasWeb && !hasSite) return;
+  if (hasSite) {
+    await app.register(fastifyStatic, {
+      root: dirs.siteDir,
+      prefix: '/',
+      wildcard: false,
+      cacheControl: false,
+      setHeaders: cacheHeaders(dirs.siteDir),
+    });
+  }
+  if (hasWeb) {
+    await app.register(fastifyStatic, {
+      root: dirs.webDir,
+      prefix: '/app/',
+      wildcard: false,
+      cacheControl: false,
+      decorateReply: !hasSite,
+      setHeaders: cacheHeaders(dirs.webDir),
+    });
+  }
+  const sitePage = (path: string): string | null => {
+    if (!hasSite || path.includes('..')) return null;
+    const rel = join(path.replace(/^\/+|\/+$/g, ''), 'index.html');
+    return existsSync(join(dirs.siteDir, rel)) ? rel : null;
+  };
   app
     .getHttpAdapter()
     .getInstance()
     .get('/*', (req, reply) => {
-      const path = req.url.split('?')[0] ?? '/';
-      // API, webhooks, health e arquivos inexistentes (com extensão) seguem o 404 padrão.
-      if (NOT_SPA.test(path) || /\.[a-z0-9]+$/i.test(path)) return reply.callNotFound();
-      return reply.sendFile('index.html');
+      const [path = '/', query] = req.url.split('?');
+      const qs = query === undefined ? '' : `?${query}`;
+      if (NOT_SPA.test(path) || HAS_EXT.test(path) || path.includes('..')) {
+        return reply.callNotFound();
+      }
+      if (path === '/app' || path.startsWith('/app/')) {
+        if (!hasWeb) return reply.callNotFound();
+        reply.header('cache-control', 'no-cache');
+        return reply.sendFile('index.html', dirs.webDir);
+      }
+      const page = sitePage(path);
+      if (page) {
+        reply.header('cache-control', 'no-cache');
+        return reply.sendFile(page, dirs.siteDir);
+      }
+      // links antigos (/connect/:token já enviados, rotas do painel de antes do /app)
+      if (hasWeb) return reply.redirect(`/app${path === '/' ? '/' : path}${qs}`, 302);
+      return reply.callNotFound();
     });
-  return true;
 }
 
 export interface CreateAppOptions {
@@ -207,10 +273,11 @@ export async function createApp(
     },
   });
   await app.register(rateLimit, {
-    max: 300,
+    max: config.API_RATE_LIMIT_PER_MIN,
     timeWindow: '1 minute',
-    // Webhooks da Meta chegam em rajadas e já são autenticados por assinatura.
-    allowList: (req) => req.url.startsWith('/webhooks/'),
+    // Só a API conta: site e painel (HTML, JS, CSS, fontes) não, e os webhooks da Meta chegam em
+    // rajadas e já são autenticados por assinatura.
+    allowList: (req) => !req.url.startsWith('/api/'),
   });
   app.setGlobalPrefix('api/v1', {
     exclude: [
@@ -222,7 +289,7 @@ export async function createApp(
       { path: 'webhooks/twilio/voice/code', method: RequestMethod.POST },
     ],
   });
-  await serveWebPanel(app, config.WEB_DIST_DIR);
+  await serveFrontends(app, { siteDir: config.SITE_DIST_DIR, webDir: config.WEB_DIST_DIR });
   app.enableShutdownHooks();
   return app;
 }

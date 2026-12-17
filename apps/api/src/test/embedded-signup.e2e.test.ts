@@ -91,7 +91,7 @@ describe('Embedded Signup (S7)', () => {
   it('gera link de uso único com a URL pública e só o hash no banco', async () => {
     const tenantId = await newTenant();
     const link = await newLink(tenantId);
-    expect(link.url).toMatch(/^https:\/\/painel\.exemplo\.test\/connect\/[A-Za-z0-9_-]{40,}$/);
+    expect(link.url).toMatch(/^https:\/\/painel\.exemplo\.test\/app\/connect\/[A-Za-z0-9_-]{40,}$/);
     const [row] = await h.admin<{ token_hash: Buffer }[]>`
       select token_hash from onboarding_links where id = ${link.id}`;
     expect(row?.token_hash.toString('hex')).not.toContain(link.token);

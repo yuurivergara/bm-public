@@ -2,18 +2,20 @@ import { useNavigate } from 'react-router-dom';
 import { progressPct } from '../lib/campaigns';
 import { formatDateTime, formatNumber } from '../lib/format';
 import { campaignStatus } from '../lib/labels';
+import { usePaths } from '../lib/paths';
 import type { Campaign } from '../lib/types';
 import { Alert, DataTable, ProgressBar, StatusBadge } from './ui';
 
 export type CampaignRow = Campaign & { tenantId: string; tenantName?: string };
 
 export function CampaignTable({ rows, showTenant }: { rows: CampaignRow[]; showTenant?: boolean }) {
+  const paths = usePaths();
   const navigate = useNavigate();
   return (
     <DataTable
       rows={rows}
       rowKey={(c) => c.id}
-      onRowClick={(c) => navigate(`/disparos/${c.tenantId}/${c.id}`)}
+      onRowClick={(c) => navigate(paths.campaign(c.tenantId, c.id))}
       rowLabel={(c) => `Abrir disparo ${c.name}`}
       columns={[
         { key: 'name', header: 'Disparo', render: (c) => c.name },

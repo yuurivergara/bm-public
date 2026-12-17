@@ -22,9 +22,11 @@ import {
   Steps,
 } from '../components/ui';
 import { api, errorMessage, isNotFound } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { daysNeeded } from '../lib/campaigns';
 import { formatDate, formatMaskedPhone, formatNumber, formatPhone, plural } from '../lib/format';
 import { qualityRating, tenantStatus } from '../lib/labels';
+import { usePaths } from '../lib/paths';
 import {
   connectedPhones,
   keys,
@@ -80,8 +82,12 @@ export function NewCampaignPage() {
   const qc = useQueryClient();
   const tenants = useAllTenants();
 
-  const [step, setStep] = useState(params.get('cliente') ? 1 : 0);
-  const [tenantId, setTenantId] = useState(params.get('cliente') ?? '');
+  const paths = usePaths();
+  const { tenant: ownTenant } = useAuth();
+  // cliente dispara só pela própria empresa: pula a escolha do cliente
+  const fixedTenant = params.get('cliente') ?? ownTenant?.tenantId ?? '';
+  const [step, setStep] = useState(fixedTenant ? 1 : 0);
+  const [tenantId, setTenantId] = useState(fixedTenant);
   const [phoneId, setPhoneId] = useState('');
   const [listId, setListId] = useState(params.get('lista') ?? '');
   const [templateId, setTemplateId] = useState('');
@@ -192,7 +198,7 @@ export function NewCampaignPage() {
     },
     onSuccess: ({ campaign, startError }) => {
       qc.invalidateQueries({ queryKey: keys.campaigns(tenantId) });
-      navigate(`/disparos/${tenantId}/${campaign.id}`, { state: { startError } });
+      navigate(paths.campaign(tenantId, campaign.id), { state: { startError } });
     },
   });
 
@@ -200,7 +206,7 @@ export function NewCampaignPage() {
     <PageHeader
       back={
         <Link
-          to="/disparos"
+          to={paths.campaigns()}
           className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
         >
           <IconBack className="size-4" /> Disparos
@@ -247,7 +253,7 @@ export function NewCampaignPage() {
             <EmptyState
               title="Nenhum cliente cadastrado"
               action={
-                <Link className={buttonClass()} to="/clientes">
+                <Link className={buttonClass()} to="/admin/clientes">
                   Cadastrar cliente
                 </Link>
               }
@@ -287,7 +293,7 @@ export function NewCampaignPage() {
             <CampaignsUnavailable />
           ) : phones.length === 0 ? (
             <Alert tone="warn" title="Este cliente ainda não tem número de WhatsApp conectado">
-              <Link className="font-medium underline" to={`/clientes/${tenantId}/whatsapp`}>
+              <Link className="font-medium underline" to={paths.section(tenantId, 'whatsapp')}>
                 Conectar o WhatsApp do cliente
               </Link>
             </Alert>
@@ -323,7 +329,7 @@ export function NewCampaignPage() {
               title="Nenhuma lista com contatos"
               description="Importe uma planilha para este cliente primeiro."
               action={
-                <Link className={buttonClass()} to={`/clientes/${tenantId}/importar`}>
+                <Link className={buttonClass()} to={paths.importContacts(tenantId)}>
                   Importar planilha
                 </Link>
               }
@@ -363,7 +369,7 @@ export function NewCampaignPage() {
               title="Nenhum modelo aprovado"
               description="Crie um modelo e aguarde a aprovação da Meta (ou sincronize se já foi aprovado)."
               action={
-                <Link className={buttonClass()} to={`/clientes/${tenantId}/modelos`}>
+                <Link className={buttonClass()} to={paths.section(tenantId, 'modelos')}>
                   Ver modelos do cliente
                 </Link>
               }

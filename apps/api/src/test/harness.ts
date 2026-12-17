@@ -23,9 +23,21 @@ export interface Harness {
     email?: string,
   ) => Promise<{ id: string; email: string; secret: string }>;
   login: (user: { email: string; secret: string }) => Promise<string>;
+  /** Cadastro self-service completo (cadastro → código do e-mail → verificação → login com TOTP). */
+  signupCustomer: (opts?: { email?: string; company?: string }) => Promise<CustomerAccount>;
+  /** Último código de 6 dígitos enviado para o e-mail (lido do email_outbox). */
+  lastEmailCode: (email: string) => Promise<string>;
   /** Linhas de log capturadas (só com captureLogs). */
   logs: () => string[];
   close: () => Promise<void>;
+}
+
+export interface CustomerAccount {
+  id: string;
+  email: string;
+  secret: string;
+  cookie: string;
+  tenantId: string;
 }
 
 export async function createHarness(
@@ -126,12 +138,64 @@ export async function createHarness(
     return `bm_sid=${cookie.value}`;
   };
 
+  const lastEmailCode: Harness['lastEmailCode'] = async (email) => {
+    const [row] = await admin<{ body_text: string }[]>`
+      select body_text from email_outbox where to_email = ${email} order by created_at desc limit 1`;
+    const code = row?.body_text.match(/\b(\d{6})\b/)?.[1];
+    if (!code) throw new Error(`nenhum código enviado para ${email}`);
+    return code;
+  };
+
+  const signupCustomer: Harness['signupCustomer'] = async (opts = {}) => {
+    const email = opts.email ?? `cliente-${randomBytes(3).toString('hex')}@exemplo.com`;
+    const signup = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/signup',
+      payload: {
+        name: 'Cliente Teste',
+        email,
+        password: PASSWORD,
+        companyName: opts.company ?? 'Loja Teste',
+      },
+    });
+    if (signup.statusCode !== 202) throw new Error(`cadastro falhou: ${signup.body}`);
+    const verify = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/verify-email',
+      payload: { email, code: await lastEmailCode(email) },
+    });
+    if (verify.statusCode !== 200) throw new Error(`verificação falhou: ${verify.body}`);
+    const step1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email, password: PASSWORD },
+    });
+    if (step1.statusCode !== 200) throw new Error(`login falhou: ${step1.body}`);
+    const secret = new URL(step1.json().otpauthUri).searchParams.get('secret') as string;
+    const step2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/totp',
+      payload: {
+        challengeToken: step1.json().challengeToken,
+        code: authenticator.generate(secret),
+      },
+    });
+    if (step2.statusCode !== 200) throw new Error(`totp falhou: ${step2.body}`);
+    const cookie = `bm_sid=${step2.cookies.find((c) => c.name === 'bm_sid')?.value}`;
+    const [u] = await admin<{ id: string; tenant_id: string }[]>`
+      select u.id, m.tenant_id from users u join tenant_members m on m.user_id = u.id where u.email = ${email}`;
+    if (!u) throw new Error('cliente sem empresa');
+    return { id: u.id, email, secret, cookie, tenantId: u.tenant_id };
+  };
+
   return {
     app,
     config,
     admin,
     createUser,
     login,
+    signupCustomer,
+    lastEmailCode,
     logs: () => [...captured],
     close: async () => {
       for (const r of restore) r();

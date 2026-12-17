@@ -580,6 +580,24 @@ create table cost_daily (
 );
 ```
 
+### 4.10 SaaS Vendra: contas, projetos, planos e carteira (migration 0009, D-17…D-28)
+
+A fonte da verdade é `packages/db/migrations/0009_saas_accounts.sql`; aqui fica o resumo.
+
+| Tabela / coluna | Para quê | RLS |
+|---|---|---|
+| `users.kind` (`platform` \| `customer`), `users.email_verified_at` | Separa a equipe da plataforma dos usuários de cliente; login só com e-mail confirmado | — |
+| `tenants.approval_status` (`draft`, `submitted`, `approved`, `rejected`) + `approval_note`, `approved_at/by`, `submitted_at`, `website`, `segment`, `contacts_origin`, `monthly_volume` | Perfil da empresa e análise antes do 1º disparo (D-20). Empresas antigas ficaram `approved` | — |
+| `tenant_members (tenant_id, user_id, role)` | Papel do usuário em cada empresa (`owner`, `admin`, `agent`, `viewer`) | sim |
+| `app.memberships_of(uid)` | Função `security definer` que lê as empresas do usuário antes de haver contexto de tenant (sessão) | — |
+| `projects` + `project_id` em `phone_numbers`, `contact_lists`, `message_templates`, `campaigns` | Pastas por lançamento/produto (D-23); `on delete set null` | sim |
+| `plans` | Catálogo (preço e preço por mensagem em milésimos de real, créditos de IA, `limits` jsonb, público/ativo) | não (global) |
+| `subscriptions` | Plano da empresa, situação (`trial`, `active`, `past_due`, `cancelled`) e validade | sim |
+| `wallet_ledger` | Carteira pré-paga: lançamentos `topup`, `debit`, `reserve`, `release`, `adjust`; o saldo é a soma, escrita sob advisory lock | sim |
+| `ai_credit_ledger` | Créditos de IA: `grant`, `usage`, `adjust`, `purchase` | sim |
+| `email_tokens`, `recovery_codes` | Códigos de confirmação de e-mail e de troca de senha (hash, validade, tentativas) | não (por usuário) |
+| `email_outbox` | Fila de e-mails enviada por um processador | não |
+
 ## 5. Row-Level Security
 
 ```sql

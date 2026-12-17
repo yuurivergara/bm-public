@@ -1,0 +1,260 @@
+{
+  "meta": {
+    "slug": "bm-saas-paridade-v1",
+    "titulo": "Plataforma SaaS no nível da Revenue",
+    "eyebrow": "BM pública · produto e negócio · 17/12/2026",
+    "resumo": "As decisões que ainda são suas antes do plano completo. Marque uma opção em cada uma (e uma nota, se quiser); o Musk lê as escolhas daqui.",
+    "fontes": "Revenue: bundle público de traduções do painel (revenuemultidisparo.com/assets/i18n-*.js), lido em 17/12/2026 — detalhes em docs/12-concorrente-revenue.md. Meta: docs/10-meta-referencia.md §5 (tiers 250→2K por verificação da empresa; +1 nível em até 6 h com metade do limite em 7 dias) e §13 (no modelo Tech Provider o cliente cadastra a forma de pagamento no WhatsApp Manager; Tech Provider não compartilha linha de crédito). Twilio fixo BR US$ 4,25/mês: docs/11-provedores-de-numeros.md. Guardar dinheiro de cliente e repassar (saques) pode exigir enquadramento como instituição de pagamento — não verifiquei a norma; confirmar com contador/advogado antes."
+  },
+  "blocos": [
+    {
+      "titulo": "Já decidido",
+      "itens": [
+        "A plataforma vira SaaS: o cliente chega pela landing page, cria a conta, paga e opera sozinho.",
+        "Somente API oficial da Meta. Os recursos da Revenue que dependem de evasão (aquecimento por lista travada, rodízio, spintax, AdsPower, BM Fixa, Baileys, checknumber, cloak, sms-activate) ficam documentados em aberto em docs/12 §1 — o Musk não implementa.",
+        "Conexão: Embedded Signup do app Vendra (Tech Provider) como padrão + app próprio do cliente como conexão reserva (fallback), testada periodicamente e trocada com um clique ou automaticamente.",
+        "Paridade com todos os recursos legítimos da Revenue (docs/12 §2), em fases, cada uma com testes e CI verde.",
+        "Visual premium próprio, escuro e imersivo; landing page caprichada como porta de entrada.",
+        "O cliente paga a Meta direto (cartão na WABA dele) — é como o modelo Tech Provider funciona."
+      ]
+    },
+    {
+      "titulo": "Por último",
+      "itens": [
+        "Gateway de pagamento: o Yuri já tem o dele; a integração fica para a última fase. Até lá, planos e limites existem no sistema e a ativação é manual."
+      ]
+    }
+  ],
+  "secoes": [
+    {
+      "titulo": "Negócio",
+      "decisoes": [
+        {
+          "id": "cobranca-modelo",
+          "pergunta": "Como cobrar do cliente pela plataforma?",
+          "contexto": "O cliente já paga a Meta direto por mensagem. A Revenue cobra plano mensal e também uma carteira pré-paga que \"paga o disparo por mensagem\". Isso define tabelas de plano, limites e se precisamos de carteira/extrato.",
+          "opcoes": [
+            {"id": "plano", "nome": "Só plano mensal por faixa", "rec": true,
+             "resumo": "Faixas por números conectados, usuários e contatos/mês. Mensagem é cobrada só pela Meta.",
+             "pros": ["Simples de explicar: \"você paga a Meta direto, sem markup\"", "Sem carteira, extrato e conciliação", "Receita previsível"],
+             "contras": ["Cliente de volume enorme paga o mesmo da faixa", "Deixa de ganhar margem por mensagem"],
+             "custo": "Menor esforço: tabela de planos + limites"},
+            {"id": "plano-carteira", "nome": "Plano + taxa por mensagem (carteira)",
+             "resumo": "Como a Revenue: mensalidade e saldo pré-pago debitado a cada envio.",
+             "pros": ["Receita cresce com o volume", "Igual ao que o mercado já conhece"],
+             "contras": ["Cliente paga duas vezes por mensagem (Meta + nós)", "Precisa de carteira, extrato, reserva de saldo por campanha e recarga"],
+             "custo": "Médio: ledger de créditos + reserva por disparo"},
+            {"id": "so-uso", "nome": "Só por uso (sem mensalidade)",
+             "resumo": "Cliente recarrega e paga por mensagem enviada.",
+             "pros": ["Entrada sem barreira"],
+             "contras": ["Receita imprevisível", "Cliente parado não paga nada pela infraestrutura"],
+             "custo": "Médio: mesma carteira da opção anterior"}
+          ],
+          "recomendacao": "Plano mensal por faixa. É mais fácil de vender contra a Revenue (\"sem taxa por mensagem\") e não exige carteira. Dá para acrescentar carteira depois sem refazer nada."
+        },
+        {
+          "id": "ia-cobranca",
+          "pergunta": "Como cobrar a IA (atendimento, leitura de áudio/comprovante e o assistente que opera a plataforma)?",
+          "contexto": "IA tem custo por uso. A Revenue vende \"tokens de IA\" à parte e deixa escolher o modelo.",
+          "opcoes": [
+            {"id": "creditos", "nome": "Créditos de IA à parte", "rec": true,
+             "resumo": "Cada plano traz uma franquia pequena; acima disso, pacotes de créditos.",
+             "pros": ["Custo nunca passa da receita", "Mesmo modelo da concorrência"],
+             "contras": ["Mais um saldo para o cliente acompanhar"],
+             "custo": "Médio: contador de uso por empresa"},
+            {"id": "incluso", "nome": "Incluso no plano com teto",
+             "resumo": "Sem cobrança separada; ao bater o teto a IA pausa até o próximo mês.",
+             "pros": ["Simples para o cliente"],
+             "contras": ["Plano fica mais caro para quem não usa IA"],
+             "custo": "Baixo"},
+            {"id": "chave-propria", "nome": "Cliente usa a própria chave de IA",
+             "resumo": "O cliente cola a chave dele (Anthropic/OpenAI) e paga direto.",
+             "pros": ["Custo zero para nós"],
+             "contras": ["Barreira grande para cliente leigo", "Suporte mais difícil"],
+             "custo": "Baixo"}
+          ],
+          "recomendacao": "Créditos à parte com uma franquia em cada plano: protege a margem e o cliente experimenta sem pagar a mais."
+        },
+        {
+          "id": "recuperacao-dinheiro",
+          "pergunta": "Na recuperação de vendas, o dinheiro passa pela plataforma?",
+          "contexto": "A Revenue recebe o pagamento recuperado, guarda e faz \"saques\" para o cliente (com taxa). Isso é intermediar pagamento.",
+          "opcoes": [
+            {"id": "so-rastrear", "nome": "Não: o pagamento cai no gateway do próprio cliente", "rec": true,
+             "resumo": "Integramos com o checkout do cliente (webhook de venda/PIX), mandamos a régua e medimos o que foi pago depois da mensagem.",
+             "pros": ["Sem guardar dinheiro de terceiros", "Sem risco regulatório", "Mesmo resultado para o cliente (receita recuperada)"],
+             "contras": ["Não ganhamos taxa sobre o valor recuperado"],
+             "custo": "Médio: integrações de checkout"},
+            {"id": "intermediar", "nome": "Sim: como a Revenue (saldo e saques)",
+             "resumo": "Geramos o PIX, recebemos, guardamos e repassamos com taxa.",
+             "pros": ["Receita sobre o valor recuperado"],
+             "contras": ["Pode exigir enquadramento como instituição de pagamento (confirmar com contador/advogado)", "Conciliação, estorno, fraude, suporte financeiro"],
+             "custo": "Alto + jurídico"}
+          ],
+          "recomendacao": "Só rastrear. Entrega o que o cliente quer (vendas recuperadas) sem a plataforma virar intermediadora de pagamento."
+        },
+        {
+          "id": "cadastro-aprovacao",
+          "pergunta": "Como um cliente novo entra?",
+          "contexto": "Todo cliente conecta pelo nosso app Tech Provider. Um cliente de spam no começo pode marcar o app. A Revenue tem um \"pedido de acesso\" (/agendar) com perguntas de volume e fit.",
+          "opcoes": [
+            {"id": "aberto-aprovacao", "nome": "Cadastro aberto + aprovação antes de disparar", "rec": true,
+             "resumo": "Cria a conta, explora o painel e conecta; o primeiro disparo só libera depois de você aprovar (CNPJ, site, origem dos contatos).",
+             "pros": ["Não perde o lead da landing page", "Filtra spammer antes do primeiro envio", "Protege o app Vendra"],
+             "contras": ["Você (ou o sócio) precisa aprovar contas"],
+             "custo": "Baixo: fila de aprovação no admin"},
+            {"id": "aberto-trial", "nome": "Totalmente aberto, com teste grátis",
+             "resumo": "Cadastra e dispara na hora, com limite baixo no teste.",
+             "pros": ["Máxima conversão"],
+             "contras": ["Spammer entra no mesmo dia pelo nosso app"],
+             "custo": "Baixo"},
+            {"id": "convite", "nome": "Só por pedido de acesso/reunião",
+             "resumo": "Landing page captura o contato; vocês criam a conta depois de conversar.",
+             "pros": ["Controle total"],
+             "contras": ["Escala mal; não é self-service de verdade"],
+             "custo": "Baixo"}
+          ],
+          "recomendacao": "Cadastro aberto com aprovação antes do primeiro disparo: mantém o self-service e coloca uma trava onde o risco começa."
+        }
+      ]
+    },
+    {
+      "titulo": "Produto",
+      "decisoes": [
+        {
+          "id": "ordem-fases",
+          "pergunta": "Depois da base SaaS (cadastro, planos, landing page, visual novo), o que vem primeiro?",
+          "contexto": "São cinco blocos grandes. Cada fase vai ao ar testada antes da próxima. A ordem define o que você consegue vender primeiro.",
+          "opcoes": [
+            {"id": "disparo-primeiro", "nome": "Disparo completo → Inbox → Automações + CRM → Recuperação → IA", "rec": true,
+             "resumo": "Primeiro: rampa de limite, ondas, agendamento, templates com mídia/botões/carrossel, teste de envio, saúde dos números, relatórios.",
+             "pros": ["É o núcleo de um multidisparo: o que o cliente da Revenue usa todo dia", "Aproveita o motor que já existe"],
+             "contras": ["Inbox e automações chegam depois"],
+             "custo": "Fase 1 ≈ 3–4 semanas (estimativa)"},
+            {"id": "inbox-primeiro", "nome": "Inbox + IA primeiro",
+             "resumo": "Atendimento das respostas com IA antes de completar o disparo.",
+             "pros": ["Diferencial visível na demo"],
+             "contras": ["Disparo ainda incompleto frente à Revenue"],
+             "custo": "Similar"},
+            {"id": "recuperacao-primeiro", "nome": "Recuperação de vendas primeiro",
+             "resumo": "Foco em infoprodutor/e-commerce: régua de PIX não pago.",
+             "pros": ["Mostra receita gerada, fácil de vender"],
+             "contras": ["Depende de templates com botão/mídia, que estão na fase de disparo"],
+             "custo": "Similar"}
+          ],
+          "recomendacao": "Disparo completo primeiro: é o que define \"multidisparo\" e todas as outras fases dependem dele (templates ricos, relatórios, saúde)."
+        },
+        {
+          "id": "publico-lp",
+          "pergunta": "Para quem a landing page fala primeiro?",
+          "contexto": "Muda o texto, os exemplos e a ordem dos recursos na página. A Revenue fala com quem recupera vendas (checkout/PIX) e também com segmentos como clínicas.",
+          "opcoes": [
+            {"id": "infoprodutor", "nome": "Infoprodutores e e-commerce", "rec": true,
+             "resumo": "Lançamentos, remarketing de base, recuperação de PIX/boleto.",
+             "pros": ["Público que já usa a Revenue", "Maior volume de disparo"],
+             "contras": ["Público mais sensível a preço"],
+             "custo": "—"},
+            {"id": "negocios-locais", "nome": "Negócios locais (clínicas, academias, varejo)",
+             "resumo": "Confirmação, retorno, promoções para clientes da casa.",
+             "pros": ["Base com opt-in mais limpa, menos risco"],
+             "contras": ["Volume menor por cliente"],
+             "custo": "—"},
+            {"id": "agencias", "nome": "Agências que operam vários clientes",
+             "resumo": "Uma conta gerencia várias empresas.",
+             "pros": ["Um contrato traz vários clientes"],
+             "contras": ["Exige multiempresa por login desde o início"],
+             "custo": "+1–2 semanas (multiempresa)"}
+          ],
+          "recomendacao": "Infoprodutores e e-commerce, por ser exatamente quem usa a Revenue hoje. É um palpite meu: se os seus clientes atuais são outros, escolha pelo que você conhece."
+        },
+        {
+          "id": "multiempresa",
+          "pergunta": "Um login pode gerenciar várias empresas?",
+          "contexto": "Na Revenue há empresas, \"mudar de empresa\" e projetos/pastas. Nosso banco já isola tudo por empresa (RLS); a dúvida é o usuário enxergar mais de uma.",
+          "opcoes": [
+            {"id": "uma-com-projetos", "nome": "Uma empresa por conta, com projetos/pastas", "rec": true,
+             "resumo": "Cada conta é uma empresa; dentro dela, projetos organizam números, listas e disparos.",
+             "pros": ["Mais simples e seguro", "Banco já preparado para virar multiempresa depois"],
+             "contras": ["Agência precisa de uma conta por cliente"],
+             "custo": "Baixo"},
+            {"id": "varias", "nome": "Várias empresas por login desde já",
+             "resumo": "Seletor de empresa no topo; convites por empresa.",
+             "pros": ["Pronto para agências"],
+             "contras": ["Mais permissões e telas logo na fase 0"],
+             "custo": "+1–2 semanas"}
+          ],
+          "recomendacao": "Uma empresa por conta agora, com o modelo de dados já permitindo várias. Se a landing page mirar agências, mude para a segunda."
+        },
+        {
+          "id": "multi-numero",
+          "pergunta": "O cliente pode ter vários números na WABA dele?",
+          "contexto": "Hoje a regra é um número ativo por cliente (D-13). Vários números na própria WABA são permitidos pela Meta; o limite de envio é do portfolio, não aumenta com mais números. Rodízio para fugir de bloqueio continua fora.",
+          "opcoes": [
+            {"id": "varios-por-plano", "nome": "Sim, quantos o plano permitir", "rec": true,
+             "resumo": "Cada número com sua saúde e relatórios; o disparo escolhe o número.",
+             "pros": ["Marcas/filiais diferentes", "Paridade com a Revenue (instâncias)"],
+             "contras": ["Precisa deixar claro que não multiplica o limite"],
+             "custo": "Baixo/médio"},
+            {"id": "um", "nome": "Manter um número por cliente",
+             "resumo": "Regra atual.",
+             "pros": ["Nada a mudar"],
+             "contras": ["Parece limitado na comparação com a Revenue"],
+             "custo": "Zero"}
+          ],
+          "recomendacao": "Liberar por plano, sem nenhuma lógica de substituir número derrubado."
+        },
+        {
+          "id": "numeros-fornecimento",
+          "pergunta": "De onde vem o número do cliente no SaaS?",
+          "contexto": "Hoje o operador fornece o número (Twilio integrado, ainda em trial). No self-service, o cliente pode usar o dele. A Revenue deixa o cliente comprar por provedor de SMS.",
+          "opcoes": [
+            {"id": "proprio-mais-compra", "nome": "Número próprio do cliente + opção de comprar conosco", "rec": true,
+             "resumo": "Padrão: o número dele (ou coexistência com o app Business). Opcional: comprar um fixo nosso via Twilio, cobrado no plano.",
+             "pros": ["Sem barreira de entrada", "Receita extra com número"],
+             "contras": ["Duas trilhas de onboarding"],
+             "custo": "Twilio fixo BR ≈ US$ 4,25/mês por número"},
+            {"id": "so-proprio", "nome": "Só número do cliente",
+             "resumo": "Cliente traz o número sempre.",
+             "pros": ["Nada de estoque"],
+             "contras": ["Perde quem não tem número livre"],
+             "custo": "Zero"},
+            {"id": "so-nosso", "nome": "Só número fornecido por nós",
+             "resumo": "Como hoje.",
+             "pros": ["Controle do número"],
+             "contras": ["Custo e estoque crescem com cada cliente"],
+             "custo": "US$ 4,25/mês por cliente"}
+          ],
+          "recomendacao": "Número do cliente como padrão e o nosso como opção paga: cobre os dois perfis."
+        }
+      ]
+    },
+    {
+      "titulo": "Marca",
+      "decisoes": [
+        {
+          "id": "marca",
+          "pergunta": "Qual nome e domínio o produto usa?",
+          "contexto": "A landing page e o visual precisam de um nome. No Embedded Signup a Meta mostra o nome do app que conecta: hoje \"Vendra\". O Embedded Signup também exige o domínio do painel cadastrado na configuração do app. Hoje o painel está em painel.179-197-76-7.sslip.io, que não serve para venda.",
+          "opcoes": [
+            {"id": "vendra", "nome": "Usar \"Vendra\"", "rec": true,
+             "resumo": "O produto passa a ser a Vendra; o nome bate com o que a Meta mostra no popup.",
+             "pros": ["Coerência total no onboarding", "App já aprovado com esse nome"],
+             "contras": ["Se o projeto Vendra antigo continuar vivo, há conflito de marca"],
+             "custo": "Domínio .com.br ≈ R$ 40/ano (estimativa)"},
+            {"id": "novo-nome", "nome": "Nome novo",
+             "resumo": "Você escolhe um nome; avaliamos renomear o app na Meta.",
+             "pros": ["Marca do zero, sem bagagem"],
+             "contras": ["Renomear app aprovado pode exigir nova análise (⚠️ a validar)", "Popup mostra outro nome até lá"],
+             "custo": "Domínio + possível revisão"},
+            {"id": "depois", "nome": "Nome provisório agora, decidir depois",
+             "resumo": "Construo com o nome isolado num arquivo de marca e troco quando decidir.",
+             "pros": ["Não trava o trabalho"],
+             "contras": ["Landing page não vai ao ar até decidir"],
+             "custo": "—"}
+          ],
+          "recomendacao": "Vendra, se o projeto Vendra antigo vai mesmo ser desligado (estava na lista de parar). Se não, nome novo. De qualquer forma, o nome fica num só arquivo de marca para trocar fácil."
+        }
+      ]
+    }
+  ]
+}

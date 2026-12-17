@@ -66,6 +66,15 @@ export class AuthService {
       throw invalidCredentials();
     }
 
+    // Cliente só entra depois de confirmar o e-mail (cadastro self-service, D-17).
+    if (user.kind === 'customer' && !user.emailVerifiedAt) {
+      throw new AppError(
+        HttpStatus.FORBIDDEN,
+        'email_not_verified',
+        'Confirme seu e-mail com o código que enviamos antes de entrar.',
+      );
+    }
+
     const { token, hash } = generateToken();
     await db.insert(loginChallenges).values({
       userId: user.id,

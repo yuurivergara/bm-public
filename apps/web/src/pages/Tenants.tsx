@@ -216,7 +216,7 @@ export function TenantsPage() {
           <DataTable
             rows={rows}
             rowKey={(r) => r.id}
-            onRowClick={(r) => navigate(`/clientes/${r.id}`)}
+            onRowClick={(r) => navigate(`/admin/clientes/${r.id}`)}
             rowLabel={(r) => `Abrir ${r.name}`}
             columns={[
               { key: 'name', header: 'Cliente', render: (r) => r.name },
@@ -249,7 +249,7 @@ export function TenantsPage() {
           onCancel={() => setCreating(false)}
           onDone={(t) => {
             setCreating(false);
-            navigate(`/clientes/${t.id}`);
+            navigate(`/admin/clientes/${t.id}`);
           }}
         />
       </Modal>
