@@ -53,7 +53,7 @@ function NotFound() {
 
 export function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter basename="/app">
       <Routes>
         {/* Página pública do cliente final (Embedded Signup): fora da sessão do painel. */}
         <Route path="/connect/:token" element={<ConnectPage />} />

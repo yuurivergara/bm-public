@@ -28,6 +28,7 @@ export async function startE2EServer() {
     CAMPAIGN_ENGINE_ENABLED: 'false',
     META_POLLER_ENABLED: 'false',
     WEB_DIST_DIR: resolve(__dirname, '../../web/dist'),
+    SITE_DIST_DIR: resolve(__dirname, '../../site/dist'),
   });
   const app = await createApp(config);
   await app.listen(0, '127.0.0.1');

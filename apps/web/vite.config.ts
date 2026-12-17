@@ -7,6 +7,7 @@ import { defineConfig } from 'vitest/config';
  * desenvolvimento o Vite repassa /api para a API local (padrão http://localhost:3000; use API_URL).
  */
 export default defineConfig({
+  base: '/app/',
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
