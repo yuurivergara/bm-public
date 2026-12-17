@@ -616,7 +616,7 @@ Fontes da verdade: `packages/db/migrations/0010_dispatch_full.sql` … `0013_num
 | índice `number_assignments_one_per_tenant` removido (0013) | D-24: vários números por cliente, limitados pelo `limits.numbers` do plano; continua um cliente por número do estoque | sim |
 | `plans.number_price_millis` (0013) | D-25: mensalidade de número comprado conosco; a 1ª sai da carteira na compra | não (global) |
 
-### 4.12 F2 caixa de entrada (migration 0014)
+### 4.12 F2 caixa de entrada (migrations 0014–0015)
 
 Fonte da verdade: `packages/db/migrations/0014_inbox.sql`. Entrada pelo webhook `messages` (docs/10 §15).
 
@@ -627,9 +627,10 @@ Fonte da verdade: `packages/db/migrations/0014_inbox.sql`. Entrada pelo webhook 
 | `inbox_media` | Mídia recebida (baixada ao chegar: o ID da Meta vale 7 dias) ou enviada; `storage_key` = `<tenant>/<id>` no disco (`INBOX_MEDIA_DIR`, volume `bm-inbox-media`) | sim |
 | `media_download_queue` | Fila do download (lease de 10 min, backoff 2^n min até 6 h, desiste após 7 dias) | **não** (varrida pelo worker de todas as empresas; `RLS_EXEMPT`) |
 | `quick_replies` | Respostas rápidas por empresa (`/atalho`, único por empresa) | sim |
+| `wallet_ledger.inbox_message_id` (0015) | Débito e estorno do modelo enviado pela caixa ligados à mensagem: estorna se a Meta recusar depois (`failed`), se o envio ficar sem confirmação (`uncertain`) ou preso em "enviando" por mais de 10 min | sim |
 
 Mudanças por conversa disparam `pg_notify('inbox', {t, c})`; cada processo da API escuta e repassa por SSE.
-Mídia ainda **sem cópia fora da VPS** (o backup WAL-G cobre o banco, não o volume).
+O worker não baixa com menos de `INBOX_MEDIA_MIN_FREE_BYTES` livres no disco (padrão 2 GB) e marca `failed` na hora quando a Meta não tem mais a mídia ou ela passa do limite. Mídia ainda **sem cópia fora da VPS** (o backup WAL-G cobre o banco, não o volume).
 
 ## 5. Row-Level Security
 

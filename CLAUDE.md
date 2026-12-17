@@ -102,7 +102,7 @@ nova é responsiva (sem rolagem horizontal em 390/768/1440) e ganha teste e2e co
   compra de número pelo cliente (D-25). Migrations 0010–0013. 219 testes da API + 69 e2e. Roadmap §7 "F1".
 - ✅ F2 Caixa de entrada (17/12, branch `feat/vendra-f2`): conversas pelo webhook (BSUID ou telefone, idempotente), janela de
   24 h (modelo fora dela, cobrado), mídia baixada ao chegar (`apps/api/src/inbox/`, volume `bm-inbox-media`), SSE com
-  `pg_notify('inbox')`, atribuição, notas, respostas rápidas; papel atendente com `inbox.reply`. Migration 0014. Ref. docs/10 §15.
+  `pg_notify('inbox')`, atribuição, notas, respostas rápidas; papel atendente com `inbox.reply`. Migrations 0014–0015. Ref. docs/10 §15.
 - ⏳ Próximo: F3 automações + CRM (spec §6.5). Provedor de números: parecer em `docs/11-provedores-de-numeros.md`.
 - 🟡 Infra (D-16/D-16a/D-16b): staging no ar em https://bm.179-197-76-7.sslip.io (VPS BMS, `/opt/bm-platform`,
   projeto compose `bm-platform`, com meta-sim). Deploy oficial: Actions → GHCR → `ssh deploy@… "deploy <sha>"`

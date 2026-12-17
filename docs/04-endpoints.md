@@ -138,9 +138,9 @@ Rotas públicas com limite de 30 req/min por IP.
 ### 1.11 Caixa de entrada (F2) — prefixo `/tenants/:tenantId/inbox`
 | Método | Rota | Descrição | Perm. |
 |---|---|---|---|
-| GET | `/conversations?filter=all\|mine\|unassigned\|closed&q&phoneNumberId&before` | Lista (30 por página, `next` = cursor), com `windowEndsAt` (janela de 24 h), número e atendente | `inbox.read` |
+| GET | `/conversations?filter=all\|mine\|unassigned\|closed&q&phoneNumberId&before` | Lista (30 por página, `next` = cursor opaco: instante + id), com `windowEndsAt` (janela de 24 h), número e atendente | `inbox.read` |
 | GET | `/conversations/:id` · `/conversations/:id/messages?before` | Conversa e mensagens (50 por página, com mídia) | `inbox.read` |
-| POST | `/conversations/:id/messages` | JSON `{type:'text', text, replyTo?}` ou `{type:'template', templateId, variables, templateParams?}`; multipart `file` + `caption` para mídia (imagem 5 MB, vídeo/áudio 16 MB, documento 100 MB). Texto/mídia só na janela (409 `window_closed`); modelo exige empresa aprovada, respeita supressão de marketing e cobra o preço do plano (estorno se a Meta recusar). Falha da Meta volta 201 com a mensagem `failed` (131047 fecha a janela) | `inbox.reply` |
+| POST | `/conversations/:id/messages` | JSON `{type:'text', text, replyTo?}` ou `{type:'template', templateId, variables, templateParams?}`; multipart `file` + `caption` para mídia (imagem 5 MB, vídeo/áudio 16 MB, documento 100 MB). Texto/mídia só na janela (409 `window_closed`); modelo exige empresa aprovada, respeita supressão de marketing e cobra o preço do plano (estorno se a Meta recusar). Falha da Meta volta 201 com a mensagem `failed` (131047 fecha a janela); sem resposta da Meta (timeout) volta `uncertain`, com aviso para conferir antes de reenviar, e o modelo é estornado | `inbox.reply` |
 | POST | `/conversations/:id/read` | Zera não lidas e marca como lida na Meta (sem falhar) | `inbox.read` |
 | PUT | `/conversations/:id/assignee` `{userId\|null}` | Atribuir; para outra pessoa exige `inbox.manage`; só membros da empresa ou da equipe (auditado) | `inbox.reply` |
 | POST | `/conversations/:id/close` · `/reopen` | Encerrar/reabrir (auditado); mensagem nova do contato reabre | `inbox.reply` |
@@ -148,7 +148,7 @@ Rotas públicas com limite de 30 req/min por IP.
 | GET/POST/PUT/DELETE | `/quick-replies[/:id]` | Respostas rápidas (atalho repetido → 409 `shortcut_taken`; auditado) | leitura `inbox.read`, escrita `inbox.manage` |
 | GET | `/stream` | SSE: `event: conversation` `{conversationId}`; comentário a cada 25 s; `X-Accel-Buffering: no` | `inbox.read` |
 | GET | `/summary` | `{unread, mine}` para o selo do menu | `inbox.read` |
-| GET | `/media/:mediaId` | Arquivo da mídia (cache privado 1 dia); pendente → 404 `media_pending` | `inbox.read` |
+| GET | `/media/:mediaId` | Arquivo da mídia (cache privado 1 dia; `Content-Security-Policy: sandbox`); só imagem/áudio/vídeo abrem no navegador, o resto sai como anexo `application/octet-stream`; pendente → 404 `media_pending` | `inbox.read` |
 
 Papéis: o **atendente** (membro `agent`) lê como o leitor e tem `inbox.reply`; dono/admin têm `inbox.manage`.
 

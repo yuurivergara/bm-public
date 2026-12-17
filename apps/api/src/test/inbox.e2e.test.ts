@@ -1,6 +1,7 @@
 import { createMetaSim, type MetaSim } from '@bm/meta-sim';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SessionService } from '../auth/session.service';
+import { InboxService } from '../inbox/inbox.service';
 import { InboxEvents } from '../inbox/inbox-events.service';
 import { MediaWorker } from '../inbox/media-worker.service';
 import { WebhookProcessor } from '../webhooks/webhook-processor.service';
@@ -701,4 +702,236 @@ describe('API da caixa', () => {
     ctrl.abort();
     expect(text).toContain(conv.id);
   });
+
+  // ------------------------------------------------------------ revisão final do F2
+  const b64 = (t: string) => Buffer.from(t).toString('base64');
+  const balance = async () =>
+    Number(
+      (
+        await h.admin<{ s: string }[]>`
+        select coalesce(sum(amount_millis), 0)::text as s from wallet_ledger where tenant_id = ${tenantId}`
+      )[0]?.s,
+    );
+  const withPlan = async () => {
+    const [plan] = await h.admin<{ id: string }[]>`
+      insert into plans (code, name, message_price_millis) values (${`rev${seq++}`}, 'Rev', 50) returning id`;
+    await h.admin`insert into subscriptions (tenant_id, plan_id, status) values (${tenantId}, ${plan?.id as string}, 'active')
+                  on conflict (tenant_id) do update set plan_id = excluded.plan_id, status = 'active'`;
+    await h.admin`insert into wallet_ledger (tenant_id, kind, amount_millis) values (${tenantId}, 'topup', 1000)`;
+  };
+  const sendTemplate = async () => {
+    const { conv } = await fresh();
+    await h.admin`update conversations set last_inbound_at = now() - interval '3 days' where id = ${conv.id}`;
+    return api('POST', `/conversations/${conv.id}/messages`, {
+      type: 'template',
+      templateId: tplId,
+      variables: {},
+    });
+  };
+
+  it('arquivo recebido de tipo arriscado sai como anexo; imagem continua inline; sempre em sandbox', async () => {
+    const from = newPhone();
+    await inbound({
+      from,
+      type: 'document',
+      media: { mime: 'text/html', data: b64('<h1>oi</h1>'), filename: 'pagina".html' },
+    });
+    await inbound({ from, type: 'image', media: { mime: 'image/png', data: b64('png') } });
+    await h.app.get(MediaWorker).drainOnce();
+    const [doc, img] = await msgs((await convOf(from)).id);
+    const html = await api('GET', `/media/${doc?.media_id}`);
+    expect(html.statusCode, html.body).toBe(200);
+    expect(html.headers['content-type']).toBe('application/octet-stream');
+    expect(String(html.headers['content-disposition'])).toMatch(/^attachment;/);
+    expect(String(html.headers['content-disposition'])).not.toContain('".html"');
+    expect(String(html.headers['content-security-policy'])).toContain('sandbox');
+    const png = await api('GET', `/media/${img?.media_id}`);
+    expect(png.headers['content-type']).toBe('image/png');
+    expect(String(png.headers['content-disposition'])).toMatch(/^inline;/);
+    expect(String(png.headers['content-security-policy'])).toContain('sandbox');
+  });
+
+  it('modelo aceito e depois recusado pela Meta (failed): estorna uma vez, ligado à mensagem', async () => {
+    await withPlan();
+    const start = await balance();
+    const r = await sendTemplate();
+    expect(r.json()).toMatchObject({ status: 'accepted' });
+    expect(await balance()).toBe(start - 50);
+    for (let i = 0; i < 2; i++) {
+      await sim.app.inject({
+        method: 'POST',
+        url: `/_sim/messages/${r.json().wamid}/status`,
+        payload: { status: 'failed', errorCode: 131026, url: webhookUrl },
+      });
+      await h.app.get(WebhookProcessor).drain();
+    }
+    expect(await balance()).toBe(start);
+    const kinds = await h.admin<{ kind: string }[]>`
+      select kind from wallet_ledger where inbox_message_id = ${r.json().id} order by created_at, kind desc`;
+    expect(kinds.map((k) => k.kind)).toEqual(['debit', 'adjust']);
+  });
+
+  it('modelo sem resposta da Meta (timeout): fica incerto, com aviso, e não cobra', async () => {
+    await withPlan();
+    const start = await balance();
+    await sim.app.inject({
+      method: 'POST',
+      url: '/_sim/errors',
+      payload: { method: 'POST', pathIncludes: '/messages', delayMs: 2500 },
+    });
+    const r = await sendTemplate();
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json().status).toBe('uncertain');
+    expect(r.json().errorMessage).toMatch(/pode ter saído/);
+    expect(await balance()).toBe(start);
+  });
+
+  it('mensagem presa em "enviando" (processo caiu): vira incerta e estorna', async () => {
+    await withPlan();
+    const start = await balance();
+    const { conv } = await fresh();
+    const [m] = await h.admin<{ id: string }[]>`
+      insert into inbox_messages (tenant_id, conversation_id, direction, type, body, status, created_at)
+      values (${tenantId}, ${conv.id}, 'out', 'template', 'x', 'sending', now() - interval '20 minutes')
+      returning id`;
+    await h.admin`insert into wallet_ledger (tenant_id, kind, amount_millis, inbox_message_id)
+                  values (${tenantId}, 'debit', -50, ${m?.id as string})`;
+    const inbox = h.app.get(InboxService);
+    expect(await inbox.sweepStale()).toBe(1);
+    expect(await inbox.sweepStale()).toBe(0);
+    const [after] = await h.admin<{ status: string }[]>`
+      select status from inbox_messages where id = ${m?.id as string}`;
+    expect(after?.status).toBe('uncertain');
+    expect(await balance()).toBe(start);
+  });
+
+  it('mídia que a Meta não tem mais: indisponível na hora, sem esperar 7 dias', async () => {
+    const from = newPhone();
+    await inbound({ from, type: 'image', media: { mime: 'image/png', data: b64('sumiu') } });
+    const [m] = await msgs((await convOf(from)).id);
+    const [im] = await h.admin<{ meta: string }[]>`
+      select meta_media_id as meta from inbox_media where id = ${m?.media_id as string}`;
+    sim.state.media.delete(im?.meta as string);
+    await h.app.get(MediaWorker).drainOnce();
+    const [after] = await h.admin<{ status: string }[]>`
+      select status from inbox_media where id = ${m?.media_id as string}`;
+    expect(after?.status).toBe('failed');
+    expect(
+      await h.admin`select 1 from media_download_queue where media_id = ${m?.media_id as string}`,
+    ).toHaveLength(0);
+  });
+
+  it('disco quase cheio: não baixa a mídia e adia', async () => {
+    const from = newPhone();
+    await inbound({ from, type: 'image', media: { mime: 'image/png', data: b64('cheio') } });
+    const [m] = await msgs((await convOf(from)).id);
+    const worker = h.app.get(MediaWorker);
+    const before = worker.minFreeBytes;
+    worker.minFreeBytes = Number.MAX_SAFE_INTEGER;
+    try {
+      await worker.drainOnce();
+    } finally {
+      worker.minFreeBytes = before;
+    }
+    const [im] = await h.admin<{ status: string; error: string | null }[]>`
+      select status, error from inbox_media where id = ${m?.media_id as string}`;
+    expect(im?.status).toBe('pending');
+    expect(im?.error).toMatch(/espaço/);
+    const [q] = await h.admin<{ later: boolean }[]>`
+      select next_at > now() as later from media_download_queue where media_id = ${m?.media_id as string}`;
+    expect(q?.later).toBe(true);
+  });
+
+  it('upload demorado para a Meta usa um timeout próprio, maior que o das chamadas comuns', async () => {
+    const { conv } = await fresh();
+    await sim.app.inject({
+      method: 'POST',
+      url: '/_sim/errors',
+      payload: { method: 'POST', pathIncludes: '/media', delayMs: 2500 },
+    });
+    const boundary = '----lento';
+    const r = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/tenants/${tenantId}/inbox/conversations/${conv.id}/messages`,
+      headers: { cookie: owner, 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="f.png"\r\nContent-Type: image/png\r\n\r\n` +
+          `PNG\r\n--${boundary}--\r\n`,
+      ),
+    });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json().status).toBe('accepted');
+  });
+
+  it('paginação das mensagens não pula as que chegaram no mesmo instante', async () => {
+    const { conv } = await fresh();
+    await h.admin`
+      insert into inbox_messages (tenant_id, conversation_id, direction, type, body, status, created_at)
+      select ${tenantId}, ${conv.id}, 'in', 'text', 'm' || g, 'received', '2026-01-01 12:00:00.123456+00'
+        from generate_series(1, 60) g`;
+    const seen = new Set<string>();
+    let next: string | null = null;
+    do {
+      const page: { data: { id: string }[]; next: string | null } = (
+        await api(
+          'GET',
+          `/conversations/${conv.id}/messages${next ? `?before=${encodeURIComponent(next)}` : ''}`,
+        )
+      ).json();
+      for (const m of page.data) seen.add(m.id);
+      next = page.next;
+    } while (next);
+    expect(seen.size).toBe(61);
+  });
+
+  it('paginação das conversas não pula as que mudaram no mesmo instante', async () => {
+    const [pn] = await h.admin<{ id: string }[]>`
+      select id from phone_numbers where meta_phone_number_id = ${IDS.pn}`;
+    const ids = await h.admin<{ id: string }[]>`
+      insert into conversations (tenant_id, phone_number_id, wa_phone, last_message_at)
+      select ${tenantId}, ${pn?.id as string}, '5599' || lpad(g::text, 9, '0'), '2000-01-01 00:00:00.500001+00'
+        from generate_series(1, 35) g
+      returning id`;
+    const seen = new Set<string>();
+    let next: string | null = null;
+    do {
+      const page: { data: { id: string }[]; next: string | null } = (
+        await api(
+          'GET',
+          `/conversations?filter=all${next ? `&before=${encodeURIComponent(next)}` : ''}`,
+        )
+      ).json();
+      for (const c of page.data) seen.add(c.id);
+      next = page.next;
+    } while (next);
+    for (const { id } of ids) expect(seen.has(id)).toBe(true);
+  });
+});
+
+describe('desligamento', () => {
+  it('stream aberto não segura o desligamento da API', async () => {
+    const h2 = await createHarness({ metaBaseUrl: 'http://127.0.0.1:9' });
+    await h2.app.listen(0, '127.0.0.1');
+    const cookie = await h2.login(await h2.createUser('owner'));
+    const t = await h2.app.inject({
+      method: 'POST',
+      url: '/api/v1/tenants',
+      headers: { cookie },
+      payload: { name: 'Desliga' },
+    });
+    const base = (await h2.app.getUrl()).replace('[::1]', '127.0.0.1');
+    const ctrl = new AbortController();
+    const res = await fetch(`${base}/api/v1/tenants/${t.json().id}/inbox/stream`, {
+      headers: { cookie },
+      signal: ctrl.signal,
+    });
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    await reader.read();
+    const result = await Promise.race([
+      h2.close().then(() => 'fechou'),
+      new Promise((r) => setTimeout(() => r('travou'), 4000)),
+    ]);
+    ctrl.abort();
+    expect(result).toBe('fechou');
+  }, 15_000);
 });

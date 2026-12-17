@@ -169,12 +169,16 @@ export function MessageBubble({
               className={cx(
                 st.tone === 'accent' && 'text-accent',
                 st.tone === 'danger' && 'text-danger',
+                st.tone === 'warn' && 'text-warn',
               )}
             >
               {st.icon} <span className="sr-only sm:not-sr-only">{st.label}</span>
             </span>
           )}
         </p>
+        {m.status === 'uncertain' && m.errorMessage && (
+          <p className="mt-1 text-xs text-warn">{m.errorMessage}</p>
+        )}
         {m.status === 'failed' && m.errorMessage && (
           <p className="mt-1 text-xs text-danger">{m.errorMessage}</p>
         )}

@@ -1,6 +1,9 @@
 import { createHmac } from 'node:crypto';
 import { MetaApiError, MetaNetworkError } from './errors';
 
+/** Tempo máximo de um upload multipart (mídia de até 100 MB). */
+const UPLOAD_TIMEOUT_MS = 120_000;
+
 export interface GraphHttpOptions {
   /** Ex.: https://graph.facebook.com (produção) ou a URL do meta-sim. */
   baseUrl: string;
@@ -83,20 +86,22 @@ export class GraphHttp {
       body = JSON.stringify(init.body);
     }
 
+    const timeoutMs = init.form ? Math.max(this.timeoutMs, UPLOAD_TIMEOUT_MS) : this.timeoutMs;
     let res: Response;
     try {
       res = await this.fetchFn(url, {
         method,
         headers,
         body,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        // upload de mídia (até 100 MB) leva mais que uma chamada comum
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
       const timeout =
         err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError');
       throw new MetaNetworkError(
         timeout
-          ? `Timeout após ${this.timeoutMs} ms em ${method} ${url.pathname}`
+          ? `Timeout após ${timeoutMs} ms em ${method} ${url.pathname}`
           : `Falha de rede em ${method} ${url.pathname}`,
         timeout,
         timeout && method !== 'GET',

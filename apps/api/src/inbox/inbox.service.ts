@@ -15,6 +15,7 @@ import type { RequestContext } from '../common/request-context';
 import { APP_CONFIG, type AppConfig } from '../config/config';
 import { AuditService } from '../core/audit.service';
 import { DB, KEY_PROVIDER, META_CLIENT } from '../core/tokens';
+import { refundInboxCharge, sweepStaleSending, UNCERTAIN_TEXT } from './inbox-billing';
 import { notifyInbox } from './inbox-ingest';
 import { MediaWorker } from './media-worker.service';
 
@@ -74,6 +75,7 @@ export type SendInput =
 
 type ConvRow = {
   id: string;
+  cursor_ts: string;
   phone_number_id: string;
   display_phone: string | null;
   verified_name: string | null;
@@ -91,6 +93,7 @@ type ConvRow = {
 
 type MsgRow = {
   id: string;
+  cursor_ts: string;
   direction: string;
   wamid: string | null;
   type: string;
@@ -159,10 +162,28 @@ function messageView(r: MsgRow) {
   };
 }
 
+/**
+ * Cursor de página: instante com precisão total (texto do Postgres) + id, para não pular linhas
+ * do mesmo instante. Opaco para o painel.
+ */
+export function encodeCursor(ts: string, id: string): string {
+  return Buffer.from(`${ts}|${id}`).toString('base64url');
+}
+const CURSOR_TS = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,6})?([+-]\d{2}(:?\d{2})?|Z)$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function decodeCursor(cursor: string): { ts: string; id: string } {
+  const [ts, id] = Buffer.from(cursor, 'base64url').toString().split('|');
+  if (!ts || !id || !CURSOR_TS.test(ts) || !UUID.test(id)) {
+    throw new AppError(HttpStatus.BAD_REQUEST, 'invalid_cursor', 'Página inválida');
+  }
+  return { ts, id };
+}
+
 const CONV_SELECT = sql`
   select c.id, c.phone_number_id, p.display_phone_number as display_phone, p.verified_name,
          c.wa_user_id, c.wa_phone, c.profile_name, c.status, c.assigned_user_id, u.name as assignee_name,
-         c.last_inbound_at, c.last_message_at, c.last_preview, c.unread_count
+         c.last_inbound_at, c.last_message_at, c.last_preview, c.unread_count,
+         c.last_message_at::text as cursor_ts
     from conversations c
     join phone_numbers p on p.id = c.phone_number_id
     left join users u on u.id = c.assigned_user_id`;
@@ -170,6 +191,7 @@ const CONV_SELECT = sql`
 const MSG_SELECT = sql`
   select m.id, m.direction, m.wamid, m.type, m.body, m.payload, m.reply_to_wamid, m.status,
          m.error_code, m.error_message, m.sent_by, u.name as sent_by_name, m.created_at,
+         m.created_at::text as cursor_ts,
          m.media_id, md.status as media_status, md.mime_type as media_mime,
          md.filename as media_filename, md.size_bytes as media_size
     from inbox_messages m
@@ -201,7 +223,10 @@ export class InboxService {
     if (opts.filter === 'mine') where.push(sql`c.assigned_user_id = ${userId}`);
     if (opts.filter === 'unassigned') where.push(sql`c.assigned_user_id is null`);
     if (opts.phoneNumberId) where.push(sql`c.phone_number_id = ${opts.phoneNumberId}`);
-    if (opts.before) where.push(sql`c.last_message_at < ${opts.before}::timestamptz`);
+    if (opts.before) {
+      const cur = decodeCursor(opts.before);
+      where.push(sql`(c.last_message_at, c.id) < (${cur.ts}::timestamptz, ${cur.id}::uuid)`);
+    }
     const q = opts.q?.trim();
     if (q) {
       const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
@@ -217,18 +242,21 @@ export class InboxService {
         ...(await tx.execute<ConvRow>(sql`
           ${CONV_SELECT}
            where ${sql.join(where, sql` and `)}
-           order by c.last_message_at desc, c.id
+           order by c.last_message_at desc, c.id desc
            limit ${CONVERSATIONS_PAGE}`)),
       ];
       const last = rows[rows.length - 1];
       return {
         data: rows.map(conversationView),
         next:
-          rows.length === CONVERSATIONS_PAGE && last
-            ? new Date(last.last_message_at).toISOString()
-            : null,
+          rows.length === CONVERSATIONS_PAGE && last ? encodeCursor(last.cursor_ts, last.id) : null,
       };
     });
+  }
+
+  /** Mensagens presas em "enviando" viram incertas e o modelo é estornado (o MediaWorker chama). */
+  sweepStale(): Promise<number> {
+    return sweepStaleSending(this.handle.db);
   }
 
   async summary(tenantId: string, userId: string) {
@@ -258,13 +286,14 @@ export class InboxService {
   }
 
   async messages(tenantId: string, id: string, before?: string) {
+    const cur = before ? decodeCursor(before) : null;
     return withTenant(this.handle.db, tenantId, async (tx) => {
       await this.conv(tx, id);
       const rows = [
         ...(await tx.execute<MsgRow>(sql`
           ${MSG_SELECT}
            where m.conversation_id = ${id}
-             ${before ? sql`and m.created_at < ${before}::timestamptz` : sql``}
+             ${cur ? sql`and (m.created_at, m.id) < (${cur.ts}::timestamptz, ${cur.id}::uuid)` : sql``}
            order by m.created_at desc, m.id desc
            limit ${MESSAGES_PAGE}`)),
       ];
@@ -273,7 +302,7 @@ export class InboxService {
         data: rows.reverse().map(messageView),
         next:
           rows.length === MESSAGES_PAGE && oldest
-            ? new Date(oldest.created_at).toISOString()
+            ? encodeCursor(oldest.cursor_ts, oldest.id)
             : null,
       };
     });
@@ -418,9 +447,9 @@ export class InboxService {
       const messageId = row?.id as string;
       if (charge > 0) {
         await tx.execute(sql`
-          insert into wallet_ledger (tenant_id, kind, amount_millis, note, created_by)
+          insert into wallet_ledger (tenant_id, kind, amount_millis, note, created_by, inbox_message_id)
           values (${tenantId}, 'debit', ${-charge}, ${`Modelo ${tpl?.name} pela caixa de entrada`},
-                  ${ctx.userId ?? null})`);
+                  ${ctx.userId ?? null}, ${messageId})`);
       }
       return { c, link, messageId, mediaId, replyWamid, tpl, charge, body };
     });
@@ -428,7 +457,7 @@ export class InboxService {
     const { c, link, messageId } = prep;
     const dest = c.wa_phone ? { to: c.wa_phone } : { recipient: c.wa_user_id as string };
     let wamid: string | undefined;
-    let failure: { code: number | null; message: string } | undefined;
+    let failure: { code: number | null; message: string; uncertain: boolean } | undefined;
     try {
       if (input.type === 'media') {
         const key = await this.media.store.put(tenantId, prep.mediaId as string, input.data);
@@ -485,10 +514,13 @@ export class InboxService {
     } catch (err) {
       const info = classifyMetaError(err);
       const code = err instanceof MetaApiError ? err.code : null;
+      const uncertain = info.action === 'uncertain';
       failure = {
         code,
-        message:
-          code === 131047
+        uncertain,
+        message: uncertain
+          ? UNCERTAIN_TEXT
+          : code === 131047
             ? WINDOW_CLOSED_TEXT
             : `${info.description}${code ? ` (código ${code})` : ''}`,
       };
@@ -497,8 +529,8 @@ export class InboxService {
     return withTenant(this.handle.db, tenantId, async (tx) => {
       if (failure) {
         await tx.execute(sql`
-          update inbox_messages set status = 'failed', error_code = ${failure.code},
-                 error_message = ${failure.message}
+          update inbox_messages set status = ${failure.uncertain ? 'uncertain' : 'failed'},
+                 error_code = ${failure.code}, error_message = ${failure.message}
            where id = ${messageId}`);
         if (failure.code === 131047) {
           // a Meta diz que a janela fechou: o painel passa a pedir modelo
@@ -507,10 +539,14 @@ export class InboxService {
              where id = ${conversationId}`);
         }
         if (prep.charge > 0) {
-          await tx.execute(sql`
-            insert into wallet_ledger (tenant_id, kind, amount_millis, note, created_by)
-            values (${tenantId}, 'adjust', ${prep.charge}, 'Estorno: a Meta recusou o modelo da caixa de entrada',
-                    ${ctx.userId ?? null})`);
+          await refundInboxCharge(
+            tx,
+            tenantId,
+            messageId,
+            failure.uncertain
+              ? 'Estorno: a Meta não confirmou o modelo da caixa de entrada'
+              : 'Estorno: a Meta recusou o modelo da caixa de entrada',
+          );
         }
       } else {
         await tx.execute(sql`

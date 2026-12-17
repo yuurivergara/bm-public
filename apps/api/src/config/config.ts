@@ -100,6 +100,8 @@ const schema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
+  /** Abaixo deste espaço livre no disco da mídia o worker não baixa nada (e avisa no log). */
+  INBOX_MEDIA_MIN_FREE_BYTES: z.coerce.number().int().nonnegative().default(2_000_000_000),
   INBOX_MEDIA_WORKER_INTERVAL_MS: z.coerce.number().int().positive().default(3_000),
   /** Pasta dos arquivos de importação enquanto são analisados (apagados depois). */
   IMPORT_DIR: z.string().default(join(tmpdir(), 'bm-imports')),

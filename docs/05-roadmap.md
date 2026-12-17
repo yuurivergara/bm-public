@@ -275,7 +275,7 @@ rodada da API inteira (passa isolada e em rodadas seguidas; causa ainda não rep
 
 ### F2 — Caixa de entrada ✅ (17/12/2026)
 
-Plano `docs/superpowers/plans/2026-12-17-f2-caixa-de-entrada.md`. Migration 0014. Referência Meta validada: docs/10 §15.
+Plano `docs/superpowers/plans/2026-12-17-f2-caixa-de-entrada.md`. Migrations 0014–0015. Referência Meta validada: docs/10 §15.
 
 | Item | Status | Observações |
 |---|---|---|
@@ -290,6 +290,6 @@ Decisões tomadas sem o Yuri (autonomia de 17/12): resposta livre grátis na pla
 com variável; reação não abre a janela (⚠️ a validar); contato só com BSUID não recebe modelo (`recipient` em template não
 validado).
 
-**Testes atuais:** 242 da API, 46 do painel, 34 shared, 37 meta-client, 16 meta-sim, 13 banco + e2e (inclui 6 da caixa).
+**Testes atuais:** 252 da API, 46 do painel, 34 shared, 37 meta-client, 16 meta-sim, 13 banco + e2e (inclui 6 da caixa).
 
 **Próximo:** F3 — automações e CRM (spec §6.5).

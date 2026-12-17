@@ -34,8 +34,11 @@ export interface InjectedError {
   method?: string;
   /** Trecho do caminho (sem versão), ex.: "/phone_numbers". */
   pathIncludes?: string;
-  status: number;
-  error: {
+  /** Segura a resposta por este tempo (simula a Meta lenta: timeout com o pedido já processado). */
+  delayMs?: number;
+  /** Sem `status`/`error`, só atrasa e responde normalmente. */
+  status?: number;
+  error?: {
     message: string;
     type?: string;
     code: number;
@@ -273,7 +276,10 @@ export function createMetaSim(opts: MetaSimOptions) {
       at: new Date().toISOString(),
     });
     const injected = state.takeError(req.method, rel);
-    if (injected) return graphError(reply, injected.status, injected.error);
+    if (injected?.delayMs) await new Promise((r) => setTimeout(r, injected.delayMs));
+    if (injected?.status && injected.error) {
+      return graphError(reply, injected.status, injected.error);
+    }
   });
 
   // ---------------------------------------------------------------- Graph API

@@ -20,7 +20,7 @@ import { RequirePermission } from '../auth/decorators';
 import { templateParams, variable } from '../campaigns/campaigns.controller';
 import { AppError, ZodPipe } from '../common/http';
 import { type AuthInfo, Ctx, CurrentUser, type RequestContext } from '../common/request-context';
-import { InboxService, SEND_MEDIA, type SendInput } from './inbox.service';
+import { InboxService, mediaKind, SEND_MEDIA, type SendInput } from './inbox.service';
 import { InboxEvents } from './inbox-events.service';
 import { QuickRepliesService } from './quick-replies.service';
 
@@ -29,12 +29,10 @@ const listSchema = z
     filter: z.enum(['mine', 'unassigned', 'all', 'closed']).default('all'),
     phoneNumberId: z.string().uuid().optional(),
     q: z.string().trim().max(100).optional(),
-    before: z.string().datetime({ offset: true }).optional(),
+    before: z.string().max(200).optional(),
   })
   .strict();
-const beforeSchema = z
-  .object({ before: z.string().datetime({ offset: true }).optional() })
-  .strict();
+const beforeSchema = z.object({ before: z.string().max(200).optional() }).strict();
 const sendSchema = z.discriminatedUnion('type', [
   z
     .object({
@@ -66,6 +64,34 @@ const quickSchema = z
   .strict();
 
 const MAX_UPLOAD = Math.max(...Object.values(SEND_MEDIA).map((m) => m.max));
+
+/** Tipos de mídia recebida que o navegador pode abrir; o resto sai como anexo. */
+const INLINE_MEDIA = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'audio/aac',
+  'audio/amr',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/ogg',
+  'video/mp4',
+  'video/3gpp',
+]);
+/** Arquivo de terceiro nunca roda script nem carrega nada no domínio do painel. */
+const MEDIA_CSP = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'";
+
+function contentDisposition(inline: boolean, filename: string): string {
+  const ascii = filename.replace(/[^\x20-\x7e]|["\\]/g, '_').slice(0, 150) || 'arquivo';
+  return `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+}
+
+const tooLarge = (max: number) =>
+  new AppError(
+    HttpStatus.UNPROCESSABLE_ENTITY,
+    'media_too_large',
+    `Arquivo grande demais (máximo ${max / (1024 * 1024)} MB para este tipo)`,
+  );
 
 @Controller('tenants/:tenantId/inbox')
 export class InboxController {
@@ -131,15 +157,30 @@ export class InboxController {
       let caption: string | undefined;
       for await (const part of req.parts({ limits: { fileSize: MAX_UPLOAD + 1 } })) {
         if (part.type === 'file') {
-          const data = await part.toBuffer();
-          if (part.file.truncated) {
+          // confere o tipo antes de ler e lê só até o limite do tipo (não 100 MB para uma imagem)
+          const kind = mediaKind(part.mimetype);
+          if (!kind) {
+            part.file.resume();
             throw new AppError(
               HttpStatus.UNPROCESSABLE_ENTITY,
-              'media_too_large',
-              'Arquivo grande demais',
+              'media_type_not_allowed',
+              'Tipo de arquivo não aceito pelo WhatsApp',
             );
           }
-          file = { data, mime: part.mimetype, filename: part.filename || 'arquivo' };
+          const max = SEND_MEDIA[kind].max;
+          const chunks: Buffer[] = [];
+          let size = 0;
+          for await (const chunk of part.file as AsyncIterable<Buffer>) {
+            size += chunk.length;
+            if (size > max) throw tooLarge(max);
+            chunks.push(chunk);
+          }
+          if (part.file.truncated) throw tooLarge(max);
+          file = {
+            data: Buffer.concat(chunks, size),
+            mime: part.mimetype,
+            filename: part.filename || 'arquivo',
+          };
         } else if (part.fieldname === 'caption') {
           caption = String(part.value).slice(0, 1024);
         }
@@ -273,10 +314,17 @@ export class InboxController {
       raw.write(`event: conversation\ndata: ${JSON.stringify(e)}\n\n`);
     });
     const ping = setInterval(() => raw.write(': ping\n\n'), 25_000);
+    let untrack = () => {};
     const end = () => {
       clearInterval(ping);
       off();
+      untrack();
     };
+    // no desligamento encerra o stream (o painel reconecta em outro processo)
+    untrack = this.events.track(() => {
+      end();
+      raw.end();
+    });
     req.raw.on('close', end);
     raw.on('error', end);
   }
@@ -289,9 +337,13 @@ export class InboxController {
     @Res() res: FastifyReply,
   ) {
     const f = await this.inbox.mediaFile(tenantId, mediaId);
+    // o tipo vem de quem mandou: só imagem/áudio/vídeo abrem no navegador; o resto baixa
+    const mime = f.mime.split(';')[0]?.trim().toLowerCase() ?? '';
+    const inline = INLINE_MEDIA.has(mime);
     return res
-      .header('content-type', f.mime)
-      .header('content-disposition', `inline; filename="${f.filename}"`)
+      .header('content-type', inline ? mime : 'application/octet-stream')
+      .header('content-disposition', contentDisposition(inline, f.filename))
+      .header('content-security-policy', MEDIA_CSP)
       .header('cache-control', 'private, max-age=86400')
       .header('x-content-type-options', 'nosniff')
       .send(f.stream);

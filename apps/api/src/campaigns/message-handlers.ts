@@ -3,6 +3,7 @@ import { classifyMetaError, MetaApiError } from '@bm/meta-client';
 import { hashPhone, maskPhone, normalizePhone } from '@bm/shared';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { APP_CONFIG, type AppConfig } from '../config/config';
+import { refundInboxCharge } from '../inbox/inbox-billing';
 import { addSystemNote, ingestInbound, notifyInbox } from '../inbox/inbox-ingest';
 import { OPT_OUT_LABEL } from '../templates/templates.service';
 import type {
@@ -190,6 +191,13 @@ export class MessagesHandler implements WebhookFieldHandler {
       await ctx.tx.execute(sql`
         update inbox_messages set status = 'failed', error_code = ${code}, error_message = ${message}
          where id = ${m.id}`);
+      // modelo cobrado e depois recusado: estorna, como no disparo (D-18)
+      await refundInboxCharge(
+        ctx.tx,
+        ctx.tenantId,
+        m.id,
+        'Estorno: a Meta recusou o modelo da caixa de entrada',
+      );
     } else {
       const target = RANK[status];
       if (target === undefined || (RANK[m.status] ?? 99) >= target) return;

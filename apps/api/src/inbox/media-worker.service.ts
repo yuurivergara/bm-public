@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import { mkdir, statfs } from 'node:fs/promises';
 import { type DbHandle, orm, type Tx, withTenant } from '@bm/db';
-import type { MetaClient } from '@bm/meta-client';
+import { MetaApiError, type MetaClient } from '@bm/meta-client';
 import { decryptSecret, type KeyProvider } from '@bm/shared';
 import {
   Inject,
@@ -11,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { APP_CONFIG, type AppConfig } from '../config/config';
 import { DB, KEY_PROVIDER, META_CLIENT } from '../core/tokens';
+import { sweepStaleSending } from './inbox-billing';
 import { notifyInbox } from './inbox-ingest';
 import { MediaStore } from './media-store';
 
@@ -18,6 +20,13 @@ const { sql } = orm;
 /** O ID de mídia de webhook vale 7 dias (docs/10 §15): depois disso não adianta tentar. */
 const GIVE_UP_AFTER_MS = 7 * 24 * 3600 * 1000;
 const MAX_BACKOFF_MIN = 360;
+/** De quanto em quanto tempo o ciclo também varre mensagens presas em "enviando". */
+const SWEEP_EVERY_MS = 60_000;
+
+/** Erro que não melhora tentando de novo (ID que a Meta não tem mais, arquivo acima do limite). */
+class PermanentMediaError extends Error {}
+/** Pouco espaço no disco da mídia: adia sem gastar tentativa da Meta. */
+class LowDiskError extends Error {}
 
 /** Baixa a mídia recebida assim que chega e guarda no MediaStore. */
 @Injectable()
@@ -27,6 +36,9 @@ export class MediaWorker implements OnApplicationBootstrap, OnApplicationShutdow
   private timer?: NodeJS.Timeout;
   private running?: Promise<unknown>;
   private stopped = false;
+  private lastSweep = 0;
+  /** Espaço livre mínimo no disco da mídia (público para o teste simular disco cheio). */
+  minFreeBytes: number;
 
   constructor(
     @Inject(DB) private readonly handle: DbHandle,
@@ -35,13 +47,14 @@ export class MediaWorker implements OnApplicationBootstrap, OnApplicationShutdow
     @Inject(META_CLIENT) private readonly meta: MetaClient,
   ) {
     this.store = new MediaStore(config.INBOX_MEDIA_DIR);
+    this.minFreeBytes = config.INBOX_MEDIA_MIN_FREE_BYTES;
   }
 
   onApplicationBootstrap() {
     if (!this.config.INBOX_MEDIA_WORKER_ENABLED) return;
     const tick = () => {
       if (this.stopped) return;
-      this.running = this.drainOnce()
+      this.running = this.cycle()
         .catch((err) => this.logger.error(`falha no ciclo: ${(err as Error).message}`))
         .finally(() => {
           if (!this.stopped)
@@ -55,6 +68,22 @@ export class MediaWorker implements OnApplicationBootstrap, OnApplicationShutdow
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     await this.running;
+  }
+
+  private async cycle() {
+    if (Date.now() - this.lastSweep >= SWEEP_EVERY_MS) {
+      this.lastSweep = Date.now();
+      const n = await sweepStaleSending(this.handle.db);
+      if (n) this.logger.warn(`${n} mensagem(ns) da caixa presas em "enviando" viraram incertas`);
+    }
+    await this.drainOnce();
+  }
+
+  /** Espaço livre no disco da mídia, em bytes. */
+  private async freeBytes(): Promise<number> {
+    await mkdir(this.config.INBOX_MEDIA_DIR, { recursive: true });
+    const fs = await statfs(this.config.INBOX_MEDIA_DIR);
+    return fs.bavail * fs.bsize;
   }
 
   /** Processa até `limit` mídias vencidas. Devolve quantas tentou. */
@@ -100,7 +129,11 @@ export class MediaWorker implements OnApplicationBootstrap, OnApplicationShutdow
       return;
     }
     try {
-      if (!info.meta_media_id) throw new Error('mídia sem id da Meta');
+      const free = await this.freeBytes();
+      if (free < this.minFreeBytes) {
+        throw new LowDiskError(`pouco espaço em disco para a mídia (${free} bytes livres)`);
+      }
+      if (!info.meta_media_id) throw new PermanentMediaError('mídia sem id da Meta');
       if (!info.token_enc) throw new Error('conexão com a Meta inativa');
       const api = this.meta.withToken(
         await decryptSecret(Buffer.from(info.token_enc), this.keys),
@@ -108,9 +141,15 @@ export class MediaWorker implements OnApplicationBootstrap, OnApplicationShutdow
           ? await decryptSecret(Buffer.from(info.app_secret_enc), this.keys)
           : undefined,
       );
-      const meta = await api.getMedia(info.meta_media_id);
+      const meta = await api.getMedia(info.meta_media_id).catch((err: unknown) => {
+        // ID inválido ou vencido: a Meta responde 4xx com código 100 (docs/10 §15)
+        if (err instanceof MetaApiError && (err.code === 100 || err.httpStatus === 404)) {
+          throw new PermanentMediaError(`a Meta não tem mais esta mídia (${err.message})`);
+        }
+        throw err;
+      });
       if (meta.fileSize > this.config.INBOX_MEDIA_MAX_BYTES) {
-        throw new Error(`mídia acima do limite (${meta.fileSize} bytes)`);
+        throw new PermanentMediaError(`mídia acima do limite (${meta.fileSize} bytes)`);
       }
       const data = await api.downloadMedia(meta.url, this.config.INBOX_MEDIA_MAX_BYTES);
       const expected = info.sha256 ?? meta.sha256;
@@ -128,7 +167,10 @@ export class MediaWorker implements OnApplicationBootstrap, OnApplicationShutdow
       });
     } catch (err) {
       const reason = (err as Error).message.slice(0, 300);
-      const expired = Date.now() - new Date(info.created_at).getTime() > GIVE_UP_AFTER_MS;
+      const expired =
+        err instanceof PermanentMediaError ||
+        Date.now() - new Date(info.created_at).getTime() > GIVE_UP_AFTER_MS;
+      if (err instanceof LowDiskError) this.logger.error(`mídia ${mediaId}: ${reason}`);
       await withTenant(this.handle.db, tenantId, async (tx) => {
         if (expired) {
           await tx.execute(sql`

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   customType,
@@ -856,6 +857,10 @@ export const walletLedger = pgTable('wallet_ledger', {
   note: text('note'),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: ts('created_at').notNull().defaultNow(),
+  /** 0015: modelo enviado pela caixa de entrada (débito e estorno ligados à mensagem). */
+  inboxMessageId: uuid('inbox_message_id').references((): AnyPgColumn => inboxMessages.id, {
+    onDelete: 'set null',
+  }),
 });
 
 export const aiCreditLedger = pgTable('ai_credit_ledger', {

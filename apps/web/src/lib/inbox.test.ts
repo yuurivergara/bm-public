@@ -50,6 +50,7 @@ describe('status e tamanho', () => {
     expect(statusInfo('delivered').label).toBe('Entregue');
     expect(statusInfo('sending').label).toBe('Enviando');
     expect(statusInfo('failed').tone).toBe('danger');
+    expect(statusInfo('uncertain')).toMatchObject({ label: 'Sem confirmação', tone: 'warn' });
   });
   it('tamanho legível', () => {
     expect(formatBytes(900)).toBe('900 B');

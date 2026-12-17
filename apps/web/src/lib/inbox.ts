@@ -74,7 +74,7 @@ export function expandShortcut(text: string, replies: QuickReply[]): string {
   return hit ? hit.body : text;
 }
 
-export type StatusTone = 'muted' | 'accent' | 'danger';
+export type StatusTone = 'muted' | 'accent' | 'danger' | 'warn';
 const STATUS: Record<string, { label: string; icon: string; tone: StatusTone }> = {
   sending: { label: 'Enviando', icon: '…', tone: 'muted' },
   accepted: { label: 'Enviada', icon: '✓', tone: 'muted' },
@@ -82,6 +82,7 @@ const STATUS: Record<string, { label: string; icon: string; tone: StatusTone }> 
   delivered: { label: 'Entregue', icon: '✓✓', tone: 'muted' },
   read: { label: 'Lida', icon: '✓✓', tone: 'accent' },
   failed: { label: 'Falhou', icon: '!', tone: 'danger' },
+  uncertain: { label: 'Sem confirmação', icon: '?', tone: 'warn' },
 };
 
 export function statusInfo(status: string) {

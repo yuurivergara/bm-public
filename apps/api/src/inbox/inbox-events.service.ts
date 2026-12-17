@@ -21,6 +21,8 @@ export class InboxEvents implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('InboxEvents');
   private readonly subs = new Map<string, Set<(e: InboxEvent) => void>>();
   private stop?: () => Promise<void>;
+  /** Streams SSE abertos (fechados no desligamento, senão o servidor espera por eles). */
+  private readonly streams = new Set<() => void>();
 
   constructor(@Inject(DB) private readonly handle: DbHandle) {}
 
@@ -37,7 +39,14 @@ export class InboxEvents implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    for (const close of [...this.streams]) close();
     await this.stop?.().catch(() => undefined);
+  }
+
+  /** Registra um stream aberto; `close` é chamado no desligamento. Devolve o cancelamento. */
+  track(close: () => void): () => void {
+    this.streams.add(close);
+    return () => this.streams.delete(close);
   }
 
   subscribe(tenantId: string, fn: (e: InboxEvent) => void): () => void {
