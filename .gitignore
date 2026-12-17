@@ -16,3 +16,4 @@ apps/e2e/test-results/
 apps/e2e/prints/
 apps/e2e/playwright-report/
 apps/site/dist-ssr
+.superpowers/

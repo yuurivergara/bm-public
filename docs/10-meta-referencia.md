@@ -1725,3 +1725,63 @@ outra URL sem mexer na do app.
 pedem o desvio em `assets.connect`/Embedded Signup; o `MetaPoller` (a cada `META_POLLER_INTERVAL_MS`,
 padrão 5 min) sincroniza templates em análise e, a cada 6 h, templates + ativos (qualidade, limites,
 token vencido). Cliente com app próprio fica fora: o webhook do app dele já aponta para nós.
+
+## 15. Caixa de entrada (atendimento) — validado em 17/12/2026 (F2)
+
+Páginas lidas em 2026-12-17 (`developers.facebook.com/documentation/business-messaging/whatsapp/…`): `messages/send-messages`,
+`messages/text-messages`, `messages/image-messages`, `messages/audio-messages`, `messages/document-messages`,
+`messages/video-messages`, `messages/sticker-messages`, `messages/contextual-replies`, `messages/mark-message-as-read`,
+`typing-indicators`, `business-phone-numbers/media`, `webhooks/reference/messages` (+ `image`, `audio`, `document`,
+`video`, `sticker`, `location`, `contacts`, `interactive`, `reaction`, `unsupported`, `status`), `support/error-codes`.
+
+**Janela de atendimento.** "When a WhatsApp user messages you or calls you, a 24-hour timer called a customer service
+window starts. If the user messages or calls you again before the timer expires, the timer resets to 24 hours." Dentro
+dela, mensagens livres; fora, só template. Erro fora da janela: **131047** "More than 24 hours have passed since the
+recipient last replied to the sender number" → enviar template.
+
+**Envio** (`POST /{phone-number-id}/messages`, implementado em `MetaAssetsApi.sendMessage`):
+- Texto: `{messaging_product:'whatsapp', recipient_type:'individual', to, type:'text', text:{body, preview_url}}`; body
+  até **4096** caracteres.
+- Destino: `to` (telefone) ou `recipient` (BSUID, §0 item 2).
+- Mídia por `id` (upload) ou `link`:
+  - `image` {id, caption}: jpeg/png/webp estático, 5 MB.
+  - `video` {id, caption}: mp4/3gpp, 16 MB.
+  - `audio` {id, voice?}, **sem legenda**: aac/amr/mpeg/mp4/ogg-opus, 16 MB.
+  - `document` {id, caption, **filename**}: txt/xls(x)/doc(x)/ppt(x)/pdf, 100 MB.
+  - `sticker` {id}: webp, 100 KB estático / 500 KB animado.
+  - Legenda até 1024 caracteres.
+- Responder citando: `context: { message_id: "<wamid>" }` (reação não pode ser resposta contextual).
+- Marcar como lido: `{messaging_product:'whatsapp', status:'read', message_id}` → `{success:true}`. Marca também as
+  anteriores da conversa; só até 30 dias; wamid inválido → 131009.
+- Indicador de digitação: mesmo corpo + `typing_indicator:{type:'text'}`. Some com a resposta ou em 25 s; "only display a
+  typing indicator if you are going to respond". **Não usado no F2.**
+
+**Entrada** (`messages[]`; campos comuns `from` (pode faltar), `from_user_id` (BSUID), `id`, `timestamp`, `type`,
+`context {from,id}` quando é resposta). `value.contacts[]` traz `profile.name`, `wa_id`, `user_id`.
+- `text {body}`.
+- `image {caption, mime_type, sha256, id, url}` (`url` em liberação gradual; não usamos).
+- `audio {mime_type, sha256, id, url, voice}`; `video {caption, …}`; `document {caption, filename, …}`;
+  `sticker {…, animated}`.
+- `location {address, latitude, longitude, name, url}`; `contacts [ {name.formatted_name, phones[{phone, wa_id, type}],
+  …} ]`.
+- `interactive {type:'button_reply', button_reply:{id,title}}` | `{type:'list_reply', list_reply:{id,title,description}}`.
+- `reaction {message_id, emoji}` (sem `emoji` = reação removida).
+- `unsupported`: `errors[{code,title,message,error_data.details}]` + `unsupported.type`; 131051 tipo desconhecido; 131060
+  indisponível.
+- Mídia recebida acima de 100 MB → 131052.
+
+**Mídia.**
+- Upload: `POST /{phone-number-id}/media` multipart (`messaging_product`, `file`, `type`) → `{id}`.
+- `GET /{media-id}` (opcional `phone_number_id`) → `{messaging_product, url, mime_type, sha256, file_size, id}`.
+- A **url vale 5 minutos**; download com `Authorization: Bearer` (sem token falha; 404 = pedir URL nova).
+- **IDs de upload valem 30 dias; IDs vindos de webhook valem 7 dias** → a plataforma baixa ao receber.
+- `appsecret_proof` no download: não citado.
+
+**Status.** `sent`, `delivered`, `read`, `failed`, `played` (1ª reprodução de áudio de voz). A doc não diz com essas
+palavras que mensagem livre gera status igual ao template ⚠️; o texto geral ("Messages sent to WhatsApp users trigger
+messages webhooks") indica que sim — tratamos igual.
+
+**Preço do atendimento ⚠️.** O webhook de status traz `pricing.type`. `free_customer_service` = atendimento grátis na janela
+até 30/09/2026. A partir de 01/10/2026 = grátis só dentro do *free tier*; `regular` = cobrado. A franquia e os valores ficam
+na página de preços, que ainda não foi lida. **Decisão do F2:** a plataforma não cobra a resposta livre do cliente; modelo
+enviado pela caixa sai ao preço do plano.
