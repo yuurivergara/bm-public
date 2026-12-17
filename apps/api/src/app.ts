@@ -9,6 +9,8 @@ import fastifyStatic from '@fastify/static';
 import { type DynamicModule, type LogLevel, Module, RequestMethod } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { AccountsController } from './accounts/accounts.controller';
+import { AccountsService } from './accounts/accounts.service';
 import { AssetsController } from './assets/assets.controller';
 import { AssetsService } from './assets/assets.service';
 import { MetaPoller } from './assets/meta-poller.service';
@@ -28,6 +30,7 @@ import { ImportProcessor } from './contacts/import-processor.service';
 import { ImportsService } from './contacts/imports.service';
 import { CoreModule } from './core/core.module';
 import { HealthController } from './health/health.controller';
+import { MailService } from './mail/mail.service';
 import { NumberCodeService } from './numbers/number-code.service';
 import { NumbersController } from './numbers/numbers.controller';
 import { NumbersService } from './numbers/numbers.service';
@@ -73,6 +76,7 @@ class AppModule {
       controllers: [
         HealthController,
         AuthController,
+        AccountsController,
         UsersController,
         TenantsController,
         AssetsController,
@@ -88,6 +92,8 @@ class AppModule {
       providers: [
         SessionService,
         AuthService,
+        AccountsService,
+        MailService,
         UsersService,
         TenantsService,
         WebhookIngestService,

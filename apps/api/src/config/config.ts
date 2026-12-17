@@ -143,6 +143,13 @@ const schema = z.object({
    * Padrão: apps/web/dist relativo a este arquivo (src/ ou dist/); a imagem Docker define /app/web.
    */
   WEB_DIST_DIR: z.string().default(resolve(__dirname, '../../../web/dist')),
+  /** Landing page (apps/site, HTML prerenderizado) servida em /. */
+  SITE_DIST_DIR: z.string().default(resolve(__dirname, '../../../site/dist')),
+
+  // --- E-mail (cadastro, verificação, senha, aprovação) ---
+  /** smtp(s)://usuario:senha@host:porta. Sem ele os e-mails ficam só em email_outbox (dev/test). */
+  SMTP_URL: z.string().url().optional(),
+  MAIL_FROM: z.string().min(3).default('Vendra <nao-responda@vendra.comano.com.br>'),
 });
 
 export type AppConfig = z.infer<typeof schema>;

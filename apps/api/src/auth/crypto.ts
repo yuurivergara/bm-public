@@ -24,7 +24,7 @@ export function getDummyHash(): Promise<string> {
 const STEP_SECONDS = 30;
 authenticator.options = { step: STEP_SECONDS, window: 1, digits: 6 };
 
-export const TOTP_ISSUER = 'BM Platform';
+export const TOTP_ISSUER = 'Vendra';
 
 export function generateTotpSecret(): string {
   return authenticator.generateSecret(20);
