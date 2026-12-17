@@ -38,6 +38,7 @@ interface Form {
   description: string;
   price: string;
   messagePrice: string;
+  numberPrice: string;
   aiCreditsMonthly: string;
   limits: Partial<Record<PlanLimitKey, string>>;
   public: boolean;
@@ -54,6 +55,7 @@ const fromPlan = (p?: Plan): Form => ({
   description: p?.description ?? '',
   price: p ? reais(p.priceMillis) : '',
   messagePrice: p ? reais(p.messagePriceMillis) : '',
+  numberPrice: p ? reais(p.numberPriceMillis ?? 0) : '0,00',
   aiCreditsMonthly: String(p?.aiCreditsMonthly ?? 0),
   limits: Object.fromEntries(Object.entries(p?.limits ?? {}).map(([k, v]) => [k, String(v)])),
   public: p?.public ?? true,
@@ -65,6 +67,9 @@ function toBody(f: Form): { body?: Record<string, unknown>; errors: Record<strin
   const errors: Record<string, string> = {};
   const price = parseReais(f.price);
   const messagePrice = parseReais(f.messagePrice);
+  const numberPrice = parseReais(f.numberPrice || '0');
+  if (numberPrice === null || numberPrice < 0)
+    errors.numberPriceMillis = 'Valor em reais, ex.: 39,90';
   if (price === null || price < 0) errors.priceMillis = 'Valor em reais, ex.: 197,00';
   if (messagePrice === null || messagePrice < 0)
     errors.messagePriceMillis = 'Valor em reais, ex.: 0,085';
@@ -84,6 +89,7 @@ function toBody(f: Form): { body?: Record<string, unknown>; errors: Record<strin
       description: f.description.trim() || null,
       priceMillis: price,
       messagePriceMillis: messagePrice,
+      numberPriceMillis: numberPrice,
       aiCreditsMonthly: Number(f.aiCreditsMonthly || 0),
       limits,
       public: f.public,
@@ -112,6 +118,7 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
   const ERR_KEY: Partial<Record<keyof Form, string>> = {
     price: 'priceMillis',
     messagePrice: 'messagePriceMillis',
+    numberPrice: 'numberPriceMillis',
   };
   const clear = (errKey: string) =>
     setLocal((l) => {
@@ -179,6 +186,19 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
               required
               value={form.messagePrice}
               onChange={set('messagePrice')}
+            />
+          </Field>
+          <Field
+            label="Mensalidade por número (R$)"
+            htmlFor="plan-number"
+            error={errs.numberPriceMillis}
+            hint="Cobrada de quem compra número com a gente. 0 = sem cobrança."
+          >
+            <Input
+              id="plan-number"
+              inputMode="decimal"
+              value={form.numberPrice}
+              onChange={set('numberPrice')}
             />
           </Field>
           <Field label="Créditos de IA por mês" htmlFor="plan-ai" error={errs.aiCreditsMonthly}>

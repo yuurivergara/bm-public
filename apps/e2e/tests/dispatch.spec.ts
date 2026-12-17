@@ -185,6 +185,41 @@ test.describe('disparo completo (F1)', () => {
     await shot(page, info, 'numeros-saude');
   });
 
+  test('compra de número pelo cliente: preço, cobrança e retomada', async ({ page }, info) => {
+    const c = await createCustomer(page, 'Loja do Número');
+    await seedDispatch(c.tenantId, 3);
+    const s = db();
+    await s`update plans p set number_price_millis = 39900, limits = '{"numbers": 4}'
+      from subscriptions sub where sub.plan_id = p.id and sub.tenant_id = ${c.tenantId}`;
+    const [prov] = await s`insert into number_providers (name, api_kind)
+      values (${`E2E ${Math.random().toString(36).slice(2, 8)}`}, 'manual') returning id`;
+    const e164 = `+55119${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
+    await s`insert into number_inventory (provider_id, phone_e164, monthly_cost_brl) values (${prov?.id}, ${e164}, 20)`;
+
+    await page.goto('/app/numero');
+    await expect(page.getByRole('heading', { name: 'Comprar um número' })).toBeVisible();
+    await expect(page.getByText(/Mensalidade de R\$ 39,90 por número/)).toBeVisible();
+    await page.getByLabel('Nome que aparece no WhatsApp').fill('Loja do Número');
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'numero-comprar');
+
+    // o servidor de teste não fala com a Meta: o número fica reservado e pago, falta entrar na conta
+    await page.getByRole('button', { name: 'Comprar número por R$ 39,90/mês' }).click();
+    await expect(page.getByRole('alert').first()).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Números comprados' })).toBeVisible();
+    await expect(page.getByText('3 de 4 do plano em uso')).toBeVisible();
+    await expect(page.getByText('Entrando na conta')).toBeVisible();
+    await expect(page.getByText('O número ainda não entrou na conta do WhatsApp')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Tentar de novo' })).toBeVisible();
+    await expect(page.getByText(/Não há nova cobrança/)).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'numero-comprado-retomar');
+    const debits = await s`select amount_millis::int as v from wallet_ledger
+      where tenant_id = ${c.tenantId} and kind = 'debit'`;
+    expect(debits.map((d) => d.v)).toEqual([-39900]);
+  });
+
   test('conexão reserva: cadastro e aviso quando ela assume', async ({ page }, info) => {
     const c = await createCustomer(page, 'Loja da Reserva');
     await seedDispatch(c.tenantId, 3);

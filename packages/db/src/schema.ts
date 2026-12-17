@@ -821,6 +821,7 @@ export const plans = pgTable('plans', {
   description: text('description'),
   priceMillis: bigint('price_millis', { mode: 'number' }).notNull().default(0),
   messagePriceMillis: bigint('message_price_millis', { mode: 'number' }).notNull().default(0),
+  numberPriceMillis: bigint('number_price_millis', { mode: 'number' }).notNull().default(0),
   aiCreditsMonthly: integer('ai_credits_monthly').notNull().default(0),
   limits: jsonb('limits').$type<PlanLimitsJson>().notNull().default({}),
   public: boolean('public').notNull().default(true),

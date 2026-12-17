@@ -69,7 +69,20 @@ const verifySchema = z
   })
   .strict();
 
-const releaseSchema = z.object({ reason: z.string().trim().min(3).max(300) }).strict();
+const releaseSchema = z
+  .object({
+    reason: z.string().trim().min(3).max(300),
+    /** obrigatório quando o cliente tem mais de um número (D-24) */
+    assignmentId: z.string().uuid().optional(),
+  })
+  .strict();
+
+const buySchema = z
+  .object({
+    wabaId: z.string().uuid(),
+    verifiedName: z.string().trim().min(3).max(120),
+  })
+  .strict();
 
 /** Estoque de números (docs/04-endpoints.md §1.6). */
 @Controller()
@@ -157,6 +170,18 @@ export class NumbersController {
     return this.numbers.assign(tenantId, body, ctx);
   }
 
+  /** Compra pelo próprio cliente (D-25): próximo número do estoque, 1ª mensalidade da carteira. */
+  @Post('tenants/:tenantId/number/buy')
+  @HttpCode(200)
+  @RequirePermission('numbers.register')
+  buy(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Body(new ZodPipe(buySchema)) body: z.infer<typeof buySchema>,
+    @Ctx() ctx: RequestContext,
+  ) {
+    return this.numbers.buy(tenantId, body, ctx);
+  }
+
   @Post('tenants/:tenantId/phone-numbers/:phoneId/verification/request')
   @HttpCode(200)
   @RequirePermission('numbers.register')
@@ -201,6 +226,6 @@ export class NumbersController {
     @Body(new ZodPipe(releaseSchema)) body: z.infer<typeof releaseSchema>,
     @Ctx() ctx: RequestContext,
   ) {
-    return this.numbers.release(tenantId, body.reason, ctx);
+    return this.numbers.release(tenantId, body.reason, ctx, body.assignmentId);
   }
 }

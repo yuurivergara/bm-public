@@ -300,6 +300,20 @@ export interface TenantNumber {
     expiresAt: string;
     updatedAt: string;
   } | null;
+  /** D-24: todos os números atribuídos (o detalhado acima é o em ativação ou o recém-mexido) */
+  numbers: {
+    assignmentId: string;
+    assignedAt: string;
+    phoneNumberId: string | null;
+    phoneE164: string;
+    registrationStatus: string | null;
+    status: string | null;
+  }[];
+  /** números em uso e o máximo do plano (null = sem limite) */
+  limit: { used: number; max: number | null };
+  /** D-25: mensalidade por número comprado conosco (null = sem plano) */
+  priceMillis: number | null;
+  stockAvailable: boolean;
 }
 
 export interface ManagedUser {
@@ -542,6 +556,7 @@ export interface Plan {
   description: string | null;
   priceMillis: number;
   messagePriceMillis: number;
+  numberPriceMillis: number;
   aiCreditsMonthly: number;
   limits: Partial<Record<PlanLimitKey, number>>;
   public: boolean;

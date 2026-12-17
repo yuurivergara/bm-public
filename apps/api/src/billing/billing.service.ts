@@ -30,6 +30,7 @@ export interface PlanInput {
   description?: string | null;
   priceMillis: number;
   messagePriceMillis: number;
+  numberPriceMillis: number;
   aiCreditsMonthly: number;
   limits: PlanLimits;
   public: boolean;

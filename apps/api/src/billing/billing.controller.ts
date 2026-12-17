@@ -36,6 +36,8 @@ const planSchema = z.object({
   description: z.string().trim().max(500).nullish(),
   priceMillis: millis,
   messagePriceMillis: millis,
+  /** D-25: mensalidade de cada número comprado conosco */
+  numberPriceMillis: millis.default(0),
   aiCreditsMonthly: z.number().int().min(0).max(100_000_000),
   limits: limitsSchema.default({}),
   public: z.boolean().default(true),
@@ -84,6 +86,7 @@ export class PublicPlansController {
           description,
           priceMillis,
           messagePriceMillis,
+          numberPriceMillis,
           aiCreditsMonthly,
           limits,
         }) => ({
@@ -93,6 +96,7 @@ export class PublicPlansController {
           description,
           priceMillis,
           messagePriceMillis,
+          numberPriceMillis,
           aiCreditsMonthly,
           limits,
         }),
