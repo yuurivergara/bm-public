@@ -5,15 +5,22 @@ import { useAuth } from '../lib/auth';
 import { APPROVAL_LABELS, MEMBER_ROLE_LABELS, ROLE_LABELS } from '../lib/labels';
 import type { Permission } from '../lib/types';
 import {
+  IconBuilding,
+  IconChat,
   IconClients,
   IconClose,
   IconCollapse,
+  IconContacts,
+  IconFolder,
   IconHome,
   IconLogout,
   IconMenu,
   IconPhone,
   IconSend,
+  IconShield,
+  IconTemplate,
   IconUsers,
+  IconWallet,
 } from './icons';
 import { Badge, cx } from './ui';
 
@@ -54,6 +61,33 @@ const PLATFORM_NAV: NavItem[] = [
 /** Itens do cliente; as telas da área do cliente entram aqui (Task 12). */
 export const CUSTOMER_NAV: NavItem[] = [
   { to: '/inicio', label: 'Início', icon: <IconHome />, primary: true },
+  {
+    to: '/disparos',
+    label: 'Disparos',
+    icon: <IconSend />,
+    permission: 'campaigns.read',
+    primary: true,
+  },
+  {
+    to: '/contatos',
+    label: 'Contatos',
+    icon: <IconContacts />,
+    permission: 'contacts.read',
+    primary: true,
+  },
+  {
+    to: '/modelos',
+    label: 'Modelos',
+    icon: <IconTemplate />,
+    permission: 'templates.read',
+    primary: true,
+  },
+  { to: '/whatsapp', label: 'WhatsApp', icon: <IconChat />, permission: 'assets.read' },
+  { to: '/numero', label: 'Número', icon: <IconPhone />, permission: 'numbers.read' },
+  { to: '/opt-out', label: 'Opt-out', icon: <IconShield />, permission: 'contacts.read' },
+  { to: '/projetos', label: 'Projetos', icon: <IconFolder />, permission: 'tenants.read' },
+  { to: '/empresa', label: 'Empresa', icon: <IconBuilding />, permission: 'tenants.read' },
+  { to: '/cobranca', label: 'Cobrança', icon: <IconWallet />, permission: 'billing.read' },
 ];
 
 const COLLAPSED_KEY = 'vendra.sidebarCollapsed';

@@ -19,6 +19,7 @@ import { api, fieldErrors } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, formatPhone } from '../../lib/format';
 import { phoneStatus, registrationStatus } from '../../lib/labels';
+import { usePaths } from '../../lib/paths';
 import {
   allWabas,
   connectedPhones,
@@ -50,6 +51,7 @@ function useNumberAction(tenantId: string) {
 }
 
 function AssignForm({ tenantId, retry }: { tenantId: string; retry?: boolean }) {
+  const paths = usePaths();
   const assets = useAssets(tenantId);
   const inventory = useQuery({
     queryKey: ['inventory', 'available'],
@@ -71,7 +73,7 @@ function AssignForm({ tenantId, retry }: { tenantId: string; retry?: boolean }) 
     return (
       <Alert tone="warn" title="Conecte o WhatsApp do cliente primeiro">
         O número é adicionado na conta do WhatsApp do cliente.{' '}
-        <Link className="font-medium underline" to={`/admin/clientes/${tenantId}/whatsapp`}>
+        <Link className="font-medium underline" to={paths.section(tenantId, 'whatsapp')}>
           Ir para Conexão WhatsApp
         </Link>
       </Alert>

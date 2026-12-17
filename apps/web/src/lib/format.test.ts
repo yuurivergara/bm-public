@@ -37,3 +37,13 @@ describe('textos', () => {
     expect(slugify('  Cidade / UF ')).toBe('cidade_uf');
   });
 });
+
+describe('formatMillis', () => {
+  it('reais a partir de milésimos', async () => {
+    const { formatMillis } = await import('./format');
+    expect(formatMillis(1_234_567)).toBe('R$ 1.234,57');
+    expect(formatMillis(85, true)).toBe('R$ 0,085');
+    expect(formatMillis(-20_000)).toBe('-R$ 20,00');
+    expect(formatMillis(null)).toBe('—');
+  });
+});

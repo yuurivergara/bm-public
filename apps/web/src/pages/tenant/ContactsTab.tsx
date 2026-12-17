@@ -18,6 +18,7 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, formatMaskedPhone, formatNumber } from '../../lib/format';
 import { importStatus } from '../../lib/labels';
+import { usePaths } from '../../lib/paths';
 import { tenantPath, useImports, useLists } from '../../lib/queries';
 import type { ContactList, ListMember } from '../../lib/types';
 
@@ -84,7 +85,8 @@ export function ContactsTab({ tenantId }: { tenantId: string }) {
   const imports = useImports(tenantId);
   const [viewing, setViewing] = useState<ContactList>();
   const pending = (imports.data ?? []).filter((i) => IN_PROGRESS.has(i.status));
-  const importUrl = `/admin/clientes/${tenantId}/importar`;
+  const paths = usePaths();
+  const importUrl = paths.importContacts(tenantId);
 
   return (
     <div className="space-y-6">
@@ -151,7 +153,7 @@ export function ContactsTab({ tenantId }: { tenantId: string }) {
                 can('campaigns.write') && l.size > 0 ? (
                   <Link
                     className="text-sm font-medium text-accent hover:underline"
-                    to={`/admin/disparos/novo?cliente=${tenantId}&lista=${l.id}`}
+                    to={paths.newCampaign(tenantId, l.id)}
                   >
                     Disparar para esta lista
                   </Link>

@@ -64,8 +64,10 @@ export const PLATFORM_ONLY: ReadonlySet<Permission> = new Set<Permission>([
   'platform.billing',
 ]);
 
+// O dono da empresa tem tudo da empresa (ex.: excluir modelos); o que é da plataforma fica de fora
+// pelo PLATFORM_ONLY.
 const MEMBER_AS: Record<MemberRole, Role> = {
-  owner: 'operator',
+  owner: 'owner',
   admin: 'operator',
   agent: 'viewer',
   viewer: 'viewer',

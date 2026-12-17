@@ -30,6 +30,7 @@ import {
 } from '../lib/campaigns';
 import { formatDateTime, formatMaskedPhone, formatNumber } from '../lib/format';
 import { campaignStatus, RECIPIENT_STATUSES, recipientStatus } from '../lib/labels';
+import { usePaths, useScopedTenantId } from '../lib/paths';
 import { keys, tenantPath, useTenant } from '../lib/queries';
 import type { Campaign, Recipient } from '../lib/types';
 
@@ -164,7 +165,9 @@ function Recipients({
 }
 
 export function CampaignDetailPage() {
-  const { tenantId = '', campaignId = '' } = useParams();
+  const { campaignId = '' } = useParams();
+  const tenantId = useScopedTenantId();
+  const paths = usePaths();
   const location = useLocation();
   const startError = (location.state as { startError?: string } | null)?.startError;
   const { can } = useAuth();
@@ -189,7 +192,7 @@ export function CampaignDetailPage() {
 
   const back = (
     <Link
-      to="/admin/disparos"
+      to={paths.campaigns()}
       className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
     >
       <IconBack className="size-4" /> Disparos

@@ -3,12 +3,16 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
 import type {
   Assets,
+  BillingSummary,
   Campaign,
   Capacity,
+  CompanyProfile,
   ContactImport,
   ContactList,
+  LedgerEntry,
   OnboardingLinks,
   Page,
+  Project,
   Suppression,
   Template,
   Tenant,
@@ -136,3 +140,40 @@ export function connectedPhones(assets: Assets | undefined) {
 export function allWabas(assets: Assets | undefined) {
   return (assets?.portfolios ?? []).flatMap((p) => p.wabas.map((w) => ({ ...w, portfolio: p })));
 }
+
+// ------------------------------------------------------------------ área do cliente
+
+export const customerKeys = {
+  profile: (id: string) => ['profile', id] as const,
+  billing: (id: string) => ['billing', id] as const,
+  ledger: (id: string) => ['ledger', id] as const,
+  projects: (id: string) => ['projects', id] as const,
+};
+
+export const useProfile = (id: string) =>
+  useQuery({
+    queryKey: customerKeys.profile(id),
+    queryFn: () => api.get<CompanyProfile>(`${t(id)}/profile`),
+    enabled: !!id,
+  });
+
+export const useBilling = (id: string) =>
+  useQuery({
+    queryKey: customerKeys.billing(id),
+    queryFn: () => api.get<BillingSummary>(`${t(id)}/billing`),
+    enabled: !!id,
+  });
+
+export const useLedger = (id: string) =>
+  useQuery({
+    queryKey: customerKeys.ledger(id),
+    queryFn: () => api.get<{ data: LedgerEntry[] }>(`${t(id)}/wallet/ledger`).then((r) => r.data),
+    enabled: !!id,
+  });
+
+export const useProjects = (id: string) =>
+  useQuery({
+    queryKey: customerKeys.projects(id),
+    queryFn: () => api.get<{ data: Project[] }>(`${t(id)}/projects`).then((r) => r.data),
+    enabled: !!id,
+  });

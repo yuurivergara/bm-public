@@ -12,7 +12,18 @@ import { VerifyEmailPage } from './pages/auth/VerifyEmail';
 import { CampaignDetailPage } from './pages/CampaignDetail';
 import { CampaignsPage } from './pages/Campaigns';
 import { ConnectPage } from './pages/Connect';
+import { BillingPage } from './pages/customer/Billing';
+import { CompanyPage } from './pages/customer/Company';
 import { CustomerHomePage } from './pages/customer/Home';
+import { ProjectsPage } from './pages/customer/Projects';
+import {
+  ContactsPage,
+  CustomerCampaignsPage,
+  NumberPage,
+  OptOutPage,
+  TemplatesPage,
+  WhatsAppPage,
+} from './pages/customer/Sections';
 import { ImportWizardPage } from './pages/ImportWizard';
 import { NewCampaignPage } from './pages/NewCampaign';
 import { NumbersPage } from './pages/Numbers';
@@ -115,13 +126,26 @@ function Panel() {
         >
           <Route index element={<HomeRedirect />} />
           <Route
-            path="inicio"
             element={
               <RequireKind kind="customer">
-                <CustomerHomePage />
+                <Outlet />
               </RequireKind>
             }
-          />
+          >
+            <Route path="inicio" element={<CustomerHomePage />} />
+            <Route path="empresa" element={<CompanyPage />} />
+            <Route path="whatsapp" element={<WhatsAppPage />} />
+            <Route path="numero" element={<NumberPage />} />
+            <Route path="modelos" element={<TemplatesPage />} />
+            <Route path="contatos" element={<ContactsPage />} />
+            <Route path="contatos/importar" element={<ImportWizardPage />} />
+            <Route path="opt-out" element={<OptOutPage />} />
+            <Route path="disparos" element={<CustomerCampaignsPage />} />
+            <Route path="disparos/novo" element={<NewCampaignPage />} />
+            <Route path="disparos/:campaignId" element={<CampaignDetailPage />} />
+            <Route path="projetos" element={<ProjectsPage />} />
+            <Route path="cobranca" element={<BillingPage />} />
+          </Route>
           <Route
             path="admin"
             element={
