@@ -20,6 +20,12 @@ import { AuthController, authRateLimitSettings } from './auth/auth.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { AuthService } from './auth/auth.service';
 import { SessionService } from './auth/session.service';
+import {
+  PlatformBillingController,
+  PublicPlansController,
+  TenantBillingController,
+} from './billing/billing.controller';
+import { BillingService } from './billing/billing.service';
 import { CampaignEngine } from './campaigns/campaign-engine.service';
 import { CampaignsController } from './campaigns/campaigns.controller';
 import { CampaignsService } from './campaigns/campaigns.service';
@@ -81,6 +87,9 @@ class AppModule {
         AccountsController,
         CompanyProfileController,
         ApprovalsController,
+        PublicPlansController,
+        PlatformBillingController,
+        TenantBillingController,
         UsersController,
         TenantsController,
         AssetsController,
@@ -98,6 +107,7 @@ class AppModule {
         AuthService,
         AccountsService,
         ApprovalsService,
+        BillingService,
         MailService,
         UsersService,
         TenantsService,
