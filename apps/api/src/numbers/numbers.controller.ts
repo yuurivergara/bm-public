@@ -159,7 +159,7 @@ export class NumbersController {
 
   @Post('tenants/:tenantId/phone-numbers/:phoneId/verification/request')
   @HttpCode(200)
-  @RequirePermission('numbers.assign')
+  @RequirePermission('numbers.register')
   requestCode(
     @Param('tenantId', ParseUUIDPipe) tenantId: string,
     @Param('phoneId', ParseUUIDPipe) phoneId: string,
@@ -171,7 +171,7 @@ export class NumbersController {
 
   @Post('tenants/:tenantId/phone-numbers/:phoneId/verification/verify')
   @HttpCode(200)
-  @RequirePermission('numbers.assign')
+  @RequirePermission('numbers.register')
   verify(
     @Param('tenantId', ParseUUIDPipe) tenantId: string,
     @Param('phoneId', ParseUUIDPipe) phoneId: string,
@@ -183,7 +183,7 @@ export class NumbersController {
 
   @Post('tenants/:tenantId/phone-numbers/:phoneId/register')
   @HttpCode(200)
-  @RequirePermission('numbers.assign')
+  @RequirePermission('numbers.register')
   register(
     @Param('tenantId', ParseUUIDPipe) tenantId: string,
     @Param('phoneId', ParseUUIDPipe) phoneId: string,

@@ -1,4 +1,4 @@
-import { can, PERMISSIONS, type Permission } from '@bm/shared';
+import { can, canMember, PERMISSIONS, type Permission } from '@bm/shared';
 import {
   Body,
   Controller,
@@ -19,7 +19,7 @@ import { ZodPipe } from '../common/http';
 import { type AuthInfo, Ctx, CurrentUser, type RequestContext } from '../common/request-context';
 import { APP_CONFIG, type AppConfig } from '../config/config';
 import { AuthService } from './auth.service';
-import { Public } from './decorators';
+import { CustomerAllowed, Public } from './decorators';
 import { SESSION_COOKIE, SessionService } from './session.service';
 
 const loginSchema = z.object({
@@ -38,6 +38,7 @@ const AUTH_RATE_LIMIT = {
 };
 
 @Controller('auth')
+@CustomerAllowed()
 export class AuthController {
   constructor(
     private readonly auth: AuthService,
@@ -90,8 +91,20 @@ export class AuthController {
   @Get('me')
   async me(@CurrentUser() auth: AuthInfo) {
     const user = await this.auth.me(auth.userId);
-    const permissions = (Object.keys(PERMISSIONS) as Permission[]).filter((p) => can(auth.role, p));
-    return { user, permissions };
+    const all = Object.keys(PERMISSIONS) as Permission[];
+    if (auth.kind === 'customer') {
+      return {
+        user,
+        kind: auth.kind,
+        permissions: [] as Permission[],
+        memberships: auth.memberships.map((m) => ({
+          ...m,
+          permissions: all.filter((p) => canMember(m.role, p)),
+        })),
+      };
+    }
+    const permissions = all.filter((p) => can(auth.role, p));
+    return { user, kind: auth.kind, permissions, memberships: [] };
   }
 
   @Get('sessions')

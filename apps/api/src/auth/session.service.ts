@@ -1,7 +1,7 @@
 import { type DbHandle, orm, userSessions, users } from '@bm/db';
-import { generateToken, type Role, sha256 } from '@bm/shared';
+import { generateToken, type MemberRole, type Role, sha256 } from '@bm/shared';
 import { Inject, Injectable } from '@nestjs/common';
-import type { AuthInfo } from '../common/request-context';
+import type { AuthInfo, Membership } from '../common/request-context';
 import { APP_CONFIG, type AppConfig } from '../config/config';
 import { DB } from '../core/tokens';
 
@@ -43,6 +43,7 @@ export class SessionService {
         sessionId: userSessions.id,
         userId: users.id,
         role: users.role,
+        kind: users.kind,
         lastSeenAt: userSessions.lastSeenAt,
       })
       .from(userSessions)
@@ -68,7 +69,33 @@ export class SessionService {
         })
         .where(eq(userSessions.id, row.sessionId));
     }
-    return { userId: row.userId, role: row.role as Role, sessionId: row.sessionId };
+    const memberships =
+      row.kind === 'customer' ? await this.membershipsOf(row.userId) : ([] as Membership[]);
+    return {
+      userId: row.userId,
+      role: row.role as Role,
+      sessionId: row.sessionId,
+      kind: row.kind,
+      memberships,
+    };
+  }
+
+  /** Empresas do usuário de cliente (função security definer da migration 0009). */
+  async membershipsOf(userId: string): Promise<Membership[]> {
+    const rows = await this.handle.db.execute<{
+      tenant_id: string;
+      role: MemberRole;
+      tenant_name: string;
+      approval_status: string;
+      tenant_status: string;
+    }>(sql`select * from app.memberships_of(${userId})`);
+    return rows.map((r) => ({
+      tenantId: r.tenant_id,
+      role: r.role,
+      tenantName: r.tenant_name,
+      approvalStatus: r.approval_status,
+      tenantStatus: r.tenant_status,
+    }));
   }
 
   async revoke(sessionId: string, userId: string): Promise<boolean> {
