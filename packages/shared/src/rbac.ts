@@ -33,6 +33,11 @@ export const PERMISSIONS = {
   'projects.write': ['owner', 'operator'],
   'platform.approvals': ['owner', 'operator'],
   'platform.billing': ['owner'],
+  // F2 caixa de entrada: ler, responder (texto, mídia, modelo, notas, atribuir a si, fechar) e
+  // gerenciar (respostas rápidas, atribuir a outra pessoa)
+  'inbox.read': ['owner', 'operator', 'viewer'],
+  'inbox.reply': ['owner', 'operator'],
+  'inbox.manage': ['owner', 'operator'],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -64,6 +69,8 @@ export const PLATFORM_ONLY: ReadonlySet<Permission> = new Set<Permission>([
   'platform.billing',
 ]);
 
+const AGENT_EXTRA: ReadonlySet<Permission> = new Set<Permission>(['inbox.reply']);
+
 // O dono da empresa tem tudo da empresa (ex.: excluir modelos); o que é da plataforma fica de fora
 // pelo PLATFORM_ONLY.
 const MEMBER_AS: Record<MemberRole, Role> = {
@@ -76,5 +83,7 @@ const MEMBER_AS: Record<MemberRole, Role> = {
 /** Permissão de um membro de cliente na própria empresa (sem as exclusivas da plataforma). */
 export function canMember(role: MemberRole, permission: Permission): boolean {
   if (PLATFORM_ONLY.has(permission)) return false;
+  // atendente: lê como o leitor e também responde na caixa de entrada
+  if (role === 'agent' && AGENT_EXTRA.has(permission)) return true;
   return can(MEMBER_AS[role], permission);
 }
