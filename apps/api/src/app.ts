@@ -27,9 +27,11 @@ import {
 } from './billing/billing.controller';
 import { BillingService } from './billing/billing.service';
 import { CampaignEngine } from './campaigns/campaign-engine.service';
+import { CampaignReportService } from './campaigns/campaign-report.service';
 import { CampaignsController } from './campaigns/campaigns.controller';
 import { CampaignsService } from './campaigns/campaigns.service';
 import { MESSAGE_WEBHOOK_HANDLERS } from './campaigns/message-handlers';
+import { PhoneToolsService } from './campaigns/phone-tools.service';
 import { ErrorFilter } from './common/http';
 import type { AppConfig } from './config/config';
 import { ContactsController } from './contacts/contacts.controller';
@@ -126,6 +128,8 @@ class AppModule {
         ImportProcessor,
         ContactsService,
         CampaignsService,
+        PhoneToolsService,
+        CampaignReportService,
         CampaignEngine,
         OnboardingService,
         MetaPoller,

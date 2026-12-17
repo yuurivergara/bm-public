@@ -2,6 +2,7 @@ import { createMetaSim, type MetaSim } from '@bm/meta-sim';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CampaignEngine } from '../campaigns/campaign-engine.service';
 import { ImportProcessor } from '../contacts/import-processor.service';
+import { WebhookProcessor } from '../webhooks/webhook-processor.service';
 import { createHarness, type Harness, META_APP_SECRET, META_GRAPH_VERSION } from './harness';
 
 /** F1 — vários números, A/B, agendamento, ondas, carteira, finalizar e reenviar incertas. */
@@ -16,6 +17,9 @@ let phoneB: string;
 let tplA: string;
 let tplB: string;
 let engine: CampaignEngine;
+let webhookUrl: string;
+let firstCampaign: string;
+let firstPhones: string[];
 const IDS = {
   biz: '506914307656810',
   waba: '102290129340810',
@@ -106,6 +110,8 @@ beforeAll(async () => {
   sim = createMetaSim({ appSecret: META_APP_SECRET, graphVersion: META_GRAPH_VERSION });
   const simUrl = await sim.app.listen({ host: '127.0.0.1', port: 0 });
   h = await createHarness({ metaBaseUrl: simUrl });
+  await h.app.listen(0, '127.0.0.1');
+  webhookUrl = `${(await h.app.getUrl()).replace('[::1]', '127.0.0.1')}/webhooks/meta`;
   owner = await h.login(await h.createUser('owner'));
   operator = await h.login(await h.createUser('operator'));
   viewer = await h.login(await h.createUser('viewer'));
@@ -181,7 +187,8 @@ const create = async (body: Record<string, unknown>) => {
 
 describe('vários números e A/B', () => {
   it('divide a audiência entre os números e sorteia a variante', async () => {
-    const listId = await importList('Divisão', phones(10));
+    firstPhones = phones(10);
+    const listId = await importList('Divisão', firstPhones);
     const before = sent().length;
     const id = await create({
       name: 'Dois números',
@@ -190,6 +197,7 @@ describe('vários números e A/B', () => {
       abSplit: 50,
       phoneNumbers: [{ phoneNumberId: phoneA }, { phoneNumberId: phoneB }],
     });
+    firstCampaign = id;
     const start = await api(operator, 'POST', `/campaigns/${id}/start`, {});
     expect(start.statusCode, start.body).toBe(200);
     expect(start.json().numbers.map((n: { total: number }) => n.total)).toEqual([5, 5]);
@@ -333,6 +341,117 @@ describe('agendamento e ritmo', () => {
       batchSize: 10,
     });
     expect(r.statusCode).toBe(400);
+  });
+});
+
+describe('números, teste, rampa e relatórios', () => {
+  it('saúde por número e etiquetas', async () => {
+    const tags = await api(operator, 'PUT', `/phone-numbers/${phoneA}/tags`, {
+      tags: ['Lançamento', ' lançamento ', 'Suporte', 'Lançamento'],
+    });
+    expect(tags.statusCode, tags.body).toBe(200);
+    expect(tags.json().tags).toEqual(['Lançamento', 'lançamento', 'Suporte']);
+    await h.admin`update phone_numbers set quality_rating = 'YELLOW' where id = ${phoneB}`;
+    const list = (await api(viewer, 'GET', '/phone-numbers/health')).json().data;
+    expect(list).toHaveLength(2);
+    const a = list.find((n: { id: string }) => n.id === phoneA);
+    const b = list.find((n: { id: string }) => n.id === phoneB);
+    expect(a).toMatchObject({ tags: ['Lançamento', 'lançamento', 'Suporte'] });
+    expect(a.sent24h).toBeGreaterThan(0);
+    expect(a.lastSentAt).toBeTruthy();
+    expect(b.issues[0]).toMatch(/atenção/);
+    const r = await api(viewer, 'PUT', `/phone-numbers/${phoneA}/tags`, { tags: [] });
+    expect(r.statusCode).toBe(403);
+  });
+
+  it('mensagem de teste: envia, exige aprovação e tem limite por hora', async () => {
+    const before = sent().length;
+    const body = {
+      phoneNumberId: phoneA,
+      templateId: tplA,
+      to: '11 98888-7777',
+      name: 'Yuri',
+      variables: VARS,
+    };
+    const ok = await api(operator, 'POST', '/messages/test', body);
+    expect(ok.statusCode, ok.body).toBe(200);
+    const msg = sent()[before];
+    expect(msg).toMatchObject({
+      to: '5511988887777',
+      phoneId: IDS.pnA,
+      template: { name: 'curso_a' },
+    });
+    expect(JSON.stringify(msg?.template.parameters)).toContain('Yuri');
+
+    await h.admin`update tenants set approval_status = 'submitted' where id = ${tenantId}`;
+    expect((await api(operator, 'POST', '/messages/test', body)).json().code).toBe(
+      'tenant_not_approved',
+    );
+    await h.admin`update tenants set approval_status = 'approved' where id = ${tenantId}`;
+
+    const wrong = await api(operator, 'POST', '/messages/test', {
+      ...body,
+      phoneNumberId: phoneB,
+      templateId: tplA,
+    });
+    expect(wrong.statusCode).toBe(200); // mesma WABA
+    for (let i = 0; i < 8; i++) await api(operator, 'POST', '/messages/test', body);
+    const limited = await api(operator, 'POST', '/messages/test', body);
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json().code).toBe('test_limit');
+  });
+
+  it('rampa: no ilimitado acabou; em 2 mil mostra a metade do limite em 7 dias', async () => {
+    let cap = (await api(viewer, 'GET', '/capacity')).json();
+    expect(cap.portfolios[0].ramp.path).toBe('max');
+    await h.admin`update business_portfolios set messaging_limit_tier = 'TIER_2K', messaging_limit_value = 2000 where tenant_id = ${tenantId}`;
+    cap = (await api(viewer, 'GET', '/capacity')).json();
+    const p = cap.portfolios[0];
+    expect(p.unique7d).toBeGreaterThan(0);
+    expect(p.ramp).toMatchObject({ current: 2000, next: 10_000, path: 'automatic', target: 1000 });
+    expect(p.ramp.progress).toBeCloseTo(p.unique7d / 1000);
+    await h.admin`update business_portfolios set messaging_limit_value = null, messaging_limit_tier = 'TIER_UNLIMITED' where tenant_id = ${tenantId}`;
+  });
+
+  it('relatório do disparo: funil, números, variantes, respostas e recomendações', async () => {
+    // um contato respondeu
+    const from = `55${(firstPhones[0] as string).replace(/\D/g, '')}`;
+    const r = await sim.app.inject({
+      method: 'POST',
+      url: '/_sim/inbound',
+      payload: { phoneId: IDS.pnA, from, text: 'Quero saber mais', url: webhookUrl },
+    });
+    expect(r.statusCode, r.body).toBe(200);
+    await h.app.get(WebhookProcessor).drain();
+    const rep = (await api(viewer, 'GET', `/campaigns/${firstCampaign}/report`)).json();
+    expect(rep.funnel).toMatchObject({ sent: 10, replied: 1, failed: 0, total: 10 });
+    expect(rep.byNumber).toHaveLength(2);
+    expect(rep.byNumber.map((n: { sent: number }) => n.sent)).toEqual([5, 5]);
+    expect(rep.variants.map((v: { template: string }) => v.template).sort()).toEqual([
+      'curso_a',
+      'curso_b',
+    ]);
+    expect(rep.daily).toHaveLength(1);
+    expect(rep.daily[0].sent).toBe(10);
+    expect(Array.isArray(rep.recommendations)).toBe(true);
+    const num = (await api(viewer, 'GET', `/phone-numbers/${phoneA}/report?days=7`)).json();
+    expect(num.totals.sent).toBeGreaterThan(0);
+  });
+
+  it('CSV com todos os destinatários', async () => {
+    const res = await api(viewer, 'GET', `/campaigns/${firstCampaign}/export`);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/csv/);
+    expect(res.headers['content-disposition']).toMatch(/disparo-dois-numeros\.csv/);
+    const lines = res.body
+      .replace(/^\uFEFF/, '')
+      .trim()
+      .split('\n');
+    expect(lines[0]).toBe(
+      'telefone;nome;status;variante;numero;enviada_em;entregue_em;lida_em;respondeu_em;erro',
+    );
+    expect(lines).toHaveLength(11);
+    expect(lines[1]).toMatch(/^5511\d{9};/);
   });
 });
 

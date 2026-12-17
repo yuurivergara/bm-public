@@ -30,6 +30,7 @@ import {
   settleCampaign,
   walletBalance,
 } from './campaign-billing';
+import { rampOf } from './ramp';
 import { analyzeTemplate, renderBody, resolveValue } from './render';
 
 const { and, desc, eq, inArray, sql } = orm;
@@ -196,6 +197,7 @@ export class CampaignsService {
           name: businessPortfolios.name,
           tier: businessPortfolios.messagingLimitTier,
           value: businessPortfolios.messagingLimitValue,
+          verificationStatus: businessPortfolios.verificationStatus,
         })
         .from(businessPortfolios);
       const out = [];
@@ -214,6 +216,16 @@ export class CampaignsService {
           .from(phoneNumbers)
           .innerJoin(whatsappAccounts, eq(whatsappAccounts.id, phoneNumbers.wabaId))
           .where(eq(whatsappAccounts.portfolioId, p.id));
+        const [u] = [
+          ...(await tx.execute<{ d7: number; d30: number }>(sql`
+            select count(*) filter (where last_sent_at > now() - interval '7 days')::int as d7,
+                   count(*) filter (where last_sent_at > now() - interval '30 days')::int as d30
+              from capacity_usage where portfolio_id = ${p.id}`)),
+        ];
+        const order = ['RED', 'YELLOW', 'GREEN'];
+        const worst =
+          order.find((q) => phones.some((ph) => ph.qualityRating === q)) ??
+          (phones.length ? 'UNKNOWN' : null);
         out.push({
           portfolioId: p.id,
           name: p.name,
@@ -222,6 +234,17 @@ export class CampaignsService {
           limit,
           used24h: used,
           available: limit === null ? null : Math.max(0, limit - used),
+          unique7d: u?.d7 ?? 0,
+          unique30d: u?.d30 ?? 0,
+          verificationStatus: p.verificationStatus,
+          ramp: rampOf({
+            tier: p.tier,
+            limit: p.value,
+            unique7d: u?.d7 ?? 0,
+            unique30d: u?.d30 ?? 0,
+            verificationStatus: p.verificationStatus,
+            worstQuality: worst,
+          }),
           phoneNumbers: phones,
         });
       }

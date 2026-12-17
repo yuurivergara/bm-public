@@ -1,9 +1,23 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+  Res,
+} from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { RequirePermission } from '../auth/decorators';
 import { ZodPipe } from '../common/http';
 import { Ctx, type RequestContext } from '../common/request-context';
+import { CampaignReportService } from './campaign-report.service';
 import { CampaignsService } from './campaigns.service';
+import { PhoneToolsService } from './phone-tools.service';
 
 const variable = z
   .object({
@@ -62,6 +76,18 @@ const createSchema = z
     path: ['scheduledAt'],
   });
 
+const tagsSchema = z.object({ tags: z.array(z.string().trim().min(1).max(30)).max(10) }).strict();
+
+const testSchema = z
+  .object({
+    phoneNumberId: z.string().uuid(),
+    templateId: z.string().uuid(),
+    to: z.string().trim().min(8).max(30),
+    name: z.string().trim().max(80).optional(),
+    variables: z.record(z.string().regex(/^[A-Za-z0-9_]{1,64}$/), variable).default({}),
+  })
+  .strict();
+
 const recipientsQuery = z
   .object({
     status: z
@@ -86,7 +112,11 @@ const recipientsQuery = z
 /** Campanhas (S5, docs/04-endpoints.md §1.9) — sempre no contexto de um cliente. */
 @Controller('tenants/:tenantId')
 export class CampaignsController {
-  constructor(private readonly campaigns: CampaignsService) {}
+  constructor(
+    private readonly campaigns: CampaignsService,
+    private readonly tools: PhoneToolsService,
+    private readonly reports: CampaignReportService,
+  ) {}
 
   @Get('campaigns')
   @RequirePermission('campaigns.read')
@@ -132,6 +162,39 @@ export class CampaignsController {
     @Param('campaignId', ParseUUIDPipe) campaignId: string,
   ) {
     return this.campaigns.preview(tenantId, campaignId);
+  }
+
+  @Get('campaigns/:campaignId/report')
+  @RequirePermission('campaigns.read')
+  report(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('campaignId', ParseUUIDPipe) campaignId: string,
+  ) {
+    return this.reports.campaign(tenantId, campaignId);
+  }
+
+  /** CSV com os telefones completos: dados do próprio cliente, exige ver contatos. */
+  @Get('campaigns/:campaignId/export')
+  @RequirePermission('contacts.read')
+  async export(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('campaignId', ParseUUIDPipe) campaignId: string,
+    @Res() res: FastifyReply,
+  ) {
+    const c = await this.campaigns.get(tenantId, campaignId);
+    const file = `disparo-${
+      c.name
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Za-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .toLowerCase() || 'campanha'
+    }.csv`;
+    return res
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', `attachment; filename="${file}"`)
+      .header('cache-control', 'no-store')
+      .send(this.reports.exportCsv(tenantId, campaignId));
   }
 
   @Get('campaigns/:campaignId/recipients')
@@ -208,6 +271,44 @@ export class CampaignsController {
     @Ctx() ctx: RequestContext,
   ) {
     return this.campaigns.retryUncertain(tenantId, campaignId, ctx);
+  }
+
+  @Get('phone-numbers/health')
+  @RequirePermission('numbers.read')
+  numbersHealth(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
+    return this.tools.health(tenantId);
+  }
+
+  @Get('phone-numbers/:phoneId/report')
+  @RequirePermission('numbers.read')
+  numberReport(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('phoneId', ParseUUIDPipe) phoneId: string,
+    @Query('days', new ZodPipe(z.coerce.number().int().min(1).max(90).default(30))) days: number,
+  ) {
+    return this.reports.number(tenantId, phoneId, days);
+  }
+
+  @Put('phone-numbers/:phoneId/tags')
+  @RequirePermission('numbers.register')
+  setTags(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('phoneId', ParseUUIDPipe) phoneId: string,
+    @Body(new ZodPipe(tagsSchema)) body: z.infer<typeof tagsSchema>,
+    @Ctx() ctx: RequestContext,
+  ) {
+    return this.tools.setTags(tenantId, phoneId, body.tags, ctx);
+  }
+
+  @Post('messages/test')
+  @HttpCode(200)
+  @RequirePermission('campaigns.write')
+  sendTest(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Body(new ZodPipe(testSchema)) body: z.infer<typeof testSchema>,
+    @Ctx() ctx: RequestContext,
+  ) {
+    return this.tools.sendTest(tenantId, body, ctx);
   }
 
   @Get('capacity')
