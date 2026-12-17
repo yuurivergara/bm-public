@@ -129,7 +129,8 @@ ok "template $TPL aprovado via webhook message_template_status_update"
 
 echo "== 9. campanha: lista → criar → iniciar → envio → status por webhook (sim)"
 CSV="$(mktemp)"; trap 'rm -f "$JAR" "$CSV"' EXIT
-printf 'telefone,nome\n+5511988880001,Ana\n+5511988880002,\n+5511988880999,Bruno\n' >"$CSV"
+# o número que termina em 999 falha no sim (131026) e fica marcado inválido: um novo a cada rodada
+printf 'telefone,nome\n+5511988880001,Ana\n+5511988880002,\n+551199%s999,Bruno\n' "$(date +%M%S)" >"$CSV"
 IMP="$(curl -fsS -b "$JAR" -c "$JAR" -X POST "$BASE/api/v1/tenants/$TENANT2/imports" \
   --form-string listName="e2e $TPL" --form-string originDeclaration=customers \
   --form-string legalBasis=legitimo_interesse --form-string declarationAccepted=true \
@@ -159,6 +160,47 @@ jq -e '.status == "completed" and .counts.read == 2 and .counts.failed == 1' <<<
 ok "campanha enviada: $(jq -c .counts <<<"$R")"
 api "$BASE/api/v1/tenants/$TENANT2/capacity" | jq -e '.used24h >= 2' >/dev/null || fail "capacidade não contou os envios"
 ok "capacidade de 24 h contabilizada"
+
+echo "== 10. caixa de entrada (F2): mensagem recebida → conversa, tempo real pelo proxy, resposta e mídia"
+INBOX="$BASE/api/v1/tenants/$TENANT2/inbox"
+MPID="$(jq -r .phoneNumber.metaPhoneNumberId <<<"$NUM")"
+FROM="5511977$(date +%H%M%S)"
+STREAM="$(mktemp)"
+# SSE pela URL pública (Traefik): o evento precisa chegar sem buffer
+curl -sN --max-time 15 -b "$JAR" "$INBOX/stream" >"$STREAM" &
+SSE_PID=$!
+sleep 2
+grep -q ': conectado' "$STREAM" || fail "o stream não abriu pelo proxy"
+sim POST /_sim/inbound "$(jq -nc --arg p "$MPID" --arg f "$FROM" '{phoneId:$p, from:$f, name:"Cliente Staging", text:"Oi, quero saber do pedido"}')" >/dev/null \
+  || fail "o meta-sim não entregou a mensagem"
+CONV=""
+for _ in $(seq 1 20); do
+  CONV="$(api "$INBOX/conversations?q=$FROM" | jq -r '.data[0].id // empty')"
+  [[ -n "$CONV" ]] && break
+  sleep 1
+done
+[[ -n "$CONV" ]] || fail "a conversa não apareceu"
+ok "conversa criada pelo webhook ($CONV)"
+for _ in $(seq 1 10); do grep -q "$CONV" "$STREAM" && break; sleep 1; done
+kill "$SSE_PID" 2>/dev/null || true
+grep -q "event: conversation" "$STREAM" && grep -q "$CONV" "$STREAM" || fail "o evento em tempo real não chegou pelo proxy"
+rm -f "$STREAM"
+ok "evento em tempo real recebido pelo proxy (SSE sem buffer)"
+R="$(api -X POST "$INBOX/conversations/$CONV/messages" -d '{"type":"text","text":"Oi! Já confiro para você."}')"
+jq -e '.status == "accepted" and (.wamid | length > 0)' <<<"$R" >/dev/null || fail "resposta não aceita: $R"
+ok "resposta enviada dentro da janela de 24 h"
+sim POST /_sim/inbound "$(jq -nc --arg p "$MPID" --arg f "$FROM" --arg d "$(printf 'foto-staging' | base64 -w0)" \
+  '{phoneId:$p, from:$f, type:"image", media:{mime:"image/png", data:$d}}')" >/dev/null || fail "o meta-sim não entregou a imagem"
+MEDIA=""
+for _ in $(seq 1 30); do
+  MEDIA="$(api "$INBOX/conversations/$CONV/messages" | jq -r '[.data[] | select(.type == "image" and .media.status == "stored")][0].media.id // empty')"
+  [[ -n "$MEDIA" ]] && break
+  sleep 1
+done
+[[ -n "$MEDIA" ]] || fail "a imagem não foi baixada pelo worker"
+HDR="$(curl -fsS -D - -o /dev/null -b "$JAR" "$INBOX/media/$MEDIA")"
+grep -qi '^content-security-policy: sandbox' <<<"$HDR" || fail "mídia sem CSP sandbox"
+ok "imagem baixada, guardada no volume e servida com sandbox"
 
 api -X DELETE "$BASE/api/v1/tenants/$TENANT2/templates/$TID" -d "{}" >/dev/null
 ok "template de teste apagado (Meta + local)"
