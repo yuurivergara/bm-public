@@ -40,7 +40,7 @@
 
 - Portal/dashboard para clientes (D-04).
 - Faturamento, cobrança, saldo, Pix/boleto (D-09).
-- Caixa de entrada / atendimento de respostas (D-07).
+- ~~Caixa de entrada / atendimento de respostas (D-07).~~ Reaberto pela D-17: caixa de entrada entregue no F2 (17/12/2026).
 - Rodízio de números entre BMs, "aquecimento" artificial, variação de texto para evadir detecção, proxies rotativos, multi-login (D-13 e itens 9/11 do prompt).
 - APIs não oficiais (WhatsApp Web, Baileys, Evolution) (D-12).
 - Armazenamento de credenciais de contas Facebook (D-05).
