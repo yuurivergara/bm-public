@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   customType,
@@ -856,6 +857,10 @@ export const walletLedger = pgTable('wallet_ledger', {
   note: text('note'),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: ts('created_at').notNull().defaultNow(),
+  /** 0015: modelo enviado pela caixa de entrada (débito e estorno ligados à mensagem). */
+  inboxMessageId: uuid('inbox_message_id').references((): AnyPgColumn => inboxMessages.id, {
+    onDelete: 'set null',
+  }),
 });
 
 export const aiCreditLedger = pgTable('ai_credit_ledger', {
@@ -905,6 +910,91 @@ export const emailOutbox = pgTable('email_outbox', {
   sentAt: ts('sent_at'),
 });
 
+// ---------------------------------------------------------------- F2 caixa de entrada (0014)
+
+export const conversations = pgTable('conversations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  phoneNumberId: uuid('phone_number_id')
+    .notNull()
+    .references(() => phoneNumbers.id, { onDelete: 'cascade' }),
+  waUserId: text('wa_user_id'),
+  waPhone: text('wa_phone'),
+  profileName: text('profile_name'),
+  status: text('status').$type<'open' | 'closed'>().notNull().default('open'),
+  assignedUserId: uuid('assigned_user_id').references(() => users.id, { onDelete: 'set null' }),
+  lastInboundAt: ts('last_inbound_at'),
+  lastMessageAt: ts('last_message_at').notNull().defaultNow(),
+  lastPreview: text('last_preview'),
+  unreadCount: integer('unread_count').notNull().default(0),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export const inboxMedia = pgTable('inbox_media', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  metaMediaId: text('meta_media_id'),
+  mimeType: text('mime_type').notNull(),
+  sha256: text('sha256'),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }),
+  filename: text('filename'),
+  storageKey: text('storage_key'),
+  status: text('status').$type<'pending' | 'stored' | 'failed'>().notNull().default('pending'),
+  error: text('error'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export const inboxMessages = pgTable('inbox_messages', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  conversationId: uuid('conversation_id')
+    .notNull()
+    .references(() => conversations.id, { onDelete: 'cascade' }),
+  direction: text('direction').$type<'in' | 'out' | 'note'>().notNull(),
+  wamid: text('wamid').unique(),
+  type: text('type').notNull(),
+  body: text('body'),
+  payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
+  mediaId: uuid('media_id').references(() => inboxMedia.id, { onDelete: 'set null' }),
+  replyToWamid: text('reply_to_wamid'),
+  status: text('status').notNull(),
+  errorCode: integer('error_code'),
+  errorMessage: text('error_message'),
+  sentBy: uuid('sent_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const mediaDownloadQueue = pgTable('media_download_queue', {
+  mediaId: uuid('media_id')
+    .primaryKey()
+    .references(() => inboxMedia.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  attempts: integer('attempts').notNull().default(0),
+  nextAt: ts('next_at').notNull().defaultNow(),
+});
+
+export const quickReplies = pgTable('quick_replies', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  shortcut: text('shortcut').notNull(),
+  body: text('body').notNull(),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
 export const schema = {
   users,
   userSessions,
@@ -946,4 +1036,9 @@ export const schema = {
   emailTokens,
   recoveryCodes,
   emailOutbox,
+  conversations,
+  inboxMedia,
+  inboxMessages,
+  mediaDownloadQueue,
+  quickReplies,
 };

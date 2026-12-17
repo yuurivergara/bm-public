@@ -1,6 +1,9 @@
 import { createHmac } from 'node:crypto';
 import { MetaApiError, MetaNetworkError } from './errors';
 
+/** Tempo máximo de um upload multipart (mídia de até 100 MB). */
+const UPLOAD_TIMEOUT_MS = 120_000;
+
 export interface GraphHttpOptions {
   /** Ex.: https://graph.facebook.com (produção) ou a URL do meta-sim. */
   baseUrl: string;
@@ -57,6 +60,8 @@ export class GraphHttp {
     init: {
       query?: Record<string, string | number | boolean | undefined>;
       body?: unknown;
+      /** multipart/form-data (upload de mídia); o fetch define o boundary */
+      form?: FormData;
       /** App Secret do app dono do token (app próprio do cliente); padrão: o da plataforma. */
       appSecret?: string;
     } = {},
@@ -73,26 +78,30 @@ export class GraphHttp {
       );
       headers.authorization = `Bearer ${accessToken}`;
     }
-    let body: string | undefined;
-    if (init.body !== undefined) {
+    let body: string | FormData | undefined;
+    if (init.form) {
+      body = init.form;
+    } else if (init.body !== undefined) {
       headers['content-type'] = 'application/json';
       body = JSON.stringify(init.body);
     }
 
+    const timeoutMs = init.form ? Math.max(this.timeoutMs, UPLOAD_TIMEOUT_MS) : this.timeoutMs;
     let res: Response;
     try {
       res = await this.fetchFn(url, {
         method,
         headers,
         body,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        // upload de mídia (até 100 MB) leva mais que uma chamada comum
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
       const timeout =
         err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError');
       throw new MetaNetworkError(
         timeout
-          ? `Timeout após ${this.timeoutMs} ms em ${method} ${url.pathname}`
+          ? `Timeout após ${timeoutMs} ms em ${method} ${url.pathname}`
           : `Falha de rede em ${method} ${url.pathname}`,
         timeout,
         timeout && method !== 'GET',
@@ -127,5 +136,50 @@ export class GraphHttp {
     }
 
     return { data: parsed as T, httpStatus: res.status, traceId };
+  }
+
+  /**
+   * Download da mídia (URL de `GET /{media-id}`, vale 5 min). Só Bearer — a doc não pede
+   * `appsecret_proof` aqui (docs/10 §15). Aborta acima de `maxBytes`.
+   */
+  async download(accessToken: string, url: string, maxBytes: number): Promise<Buffer> {
+    let res: Response;
+    try {
+      res = await this.fetchFn(new URL(url), {
+        method: 'GET',
+        headers: { authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
+      });
+    } catch {
+      throw new MetaNetworkError(`Falha de rede ao baixar mídia`, false, false);
+    }
+    if (!res.ok) {
+      throw new MetaApiError({
+        message: `HTTP ${res.status} ao baixar mídia`,
+        code: null,
+        subcode: null,
+        type: null,
+        httpStatus: res.status,
+        fbtraceId: res.headers.get('x-fb-trace-id'),
+      });
+    }
+    const declared = Number(res.headers.get('content-length') ?? 0);
+    if (declared > maxBytes) throw new Error(`Mídia acima do limite (${declared} bytes)`);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const reader = res.body?.getReader();
+    if (reader) {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel();
+          throw new Error(`Mídia acima do limite (${maxBytes} bytes)`);
+        }
+        chunks.push(Buffer.from(value));
+      }
+    }
+    return Buffer.concat(chunks);
   }
 }

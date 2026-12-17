@@ -33,6 +33,8 @@ const RLS_EXEMPT = new Set([
   'onboarding_links',
   // webhook de voz da Twilio acha o cliente pelo número chamado (migration 0008)
   'number_code_requests',
+  // fila do download de mídia da caixa de entrada: o worker varre todas as empresas (migration 0014)
+  'media_download_queue',
 ]);
 
 describe('migrations', () => {

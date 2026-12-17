@@ -6,6 +6,7 @@ import { tenantStatus } from '../lib/labels';
 import { useTenant } from '../lib/queries';
 import type { Permission } from '../lib/types';
 import { CompanyBillingTab } from './admin/CompanyBilling';
+import { InboxPage } from './inbox/InboxPage';
 import { TenantCampaignsTab } from './tenant/CampaignsTab';
 import { ConnectionTab } from './tenant/ConnectionTab';
 import { ContactsTab } from './tenant/ContactsTab';
@@ -23,6 +24,7 @@ const TABS: { slug: string; label: string; permission: Permission }[] = [
   { slug: 'contatos', label: 'Contatos', permission: 'contacts.read' },
   { slug: 'opt-out', label: 'Opt-out', permission: 'contacts.read' },
   { slug: 'disparos', label: 'Disparos', permission: 'campaigns.read' },
+  { slug: 'conversas', label: 'Conversas', permission: 'inbox.read' },
   { slug: 'cobranca', label: 'Cobrança', permission: 'platform.billing' },
 ];
 
@@ -93,6 +95,9 @@ export function TenantDetailPage() {
       {current?.slug === 'contatos' && <ContactsTab tenantId={t.id} />}
       {current?.slug === 'opt-out' && <SuppressionsTab tenantId={t.id} />}
       {current?.slug === 'disparos' && <TenantCampaignsTab tenantId={t.id} />}
+      {current?.slug === 'conversas' && (
+        <InboxPage tenantId={t.id} basePath={`/admin/clientes/${t.id}/conversas`} embedded />
+      )}
       {current?.slug === 'cobranca' && <CompanyBillingTab tenantId={t.id} />}
     </>
   );

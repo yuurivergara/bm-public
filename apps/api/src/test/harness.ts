@@ -85,6 +85,7 @@ export async function createHarness(
     IMPORT_PROCESSOR_ENABLED: 'false',
     CAMPAIGN_ENGINE_ENABLED: 'false',
     META_POLLER_ENABLED: 'false',
+    INBOX_MEDIA_WORKER_ENABLED: 'false',
     ...opts.env,
   });
   const app = await createApp(config, {

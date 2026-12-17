@@ -10,6 +10,7 @@
       "!docs",
       "!decisoes",
       "!.claude",
+      "!.superpowers",
       "!acompanhamento",
       "!apps/e2e/test-results",
       "!apps/e2e/playwright-report",

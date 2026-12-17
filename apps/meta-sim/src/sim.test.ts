@@ -1,4 +1,5 @@
-import { GraphHttp, MetaApiError, verifyMetaSignature } from '@bm/meta-client';
+import { createHash } from 'node:crypto';
+import { GraphHttp, MetaApiError, MetaClient, verifyMetaSignature } from '@bm/meta-client';
 import Fastify from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createMetaSim, type MetaSim } from './sim';
@@ -212,5 +213,92 @@ describe('Embedded Signup (troca do código)', () => {
         query: { client_id: sim.appId, client_secret: 'errado', code },
       }),
     ).rejects.toMatchObject({ code: 1 });
+  });
+});
+
+describe('meta-sim — atendimento (F2, docs/10 §15)', () => {
+  const received: unknown[] = [];
+  let hookUrl: string;
+  const hook = Fastify();
+  hook.post('/hook', async (req) => {
+    received.push(req.body);
+    return { ok: true };
+  });
+  beforeAll(async () => {
+    hookUrl = `${await hook.listen({ host: '127.0.0.1', port: 0 })}/hook`;
+  });
+  afterAll(async () => {
+    await hook.close();
+  });
+  beforeEach(() => {
+    received.length = 0;
+    const pn = sim.state.objects.get('PN1');
+    if (pn) pn.data.status = 'CONNECTED';
+  });
+  const api = () =>
+    new MetaClient({ baseUrl: base, graphVersion: VERSION, appSecret: SECRET }).withToken(token);
+  const inbound = async (body: Record<string, unknown>) => {
+    const r = await fetch(`${base}/_sim/inbound`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ phoneId: 'PN1', url: hookUrl, ...body }),
+    });
+    return (await r.json()) as { wamid: string };
+  };
+
+  it('texto fora da janela de 24 h → 131047; depois de o usuário escrever, envia', async () => {
+    const err = await api()
+      .sendMessage('PN1', { to: '5511988887777', type: 'text', text: 'Oi' })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(MetaApiError);
+    expect((err as MetaApiError).code).toBe(131047);
+
+    const { wamid } = await inbound({ from: '5511988887777', text: 'Olá' });
+    expect(wamid).toMatch(/^wamid\./);
+    const r = await api().sendMessage('PN1', {
+      to: '5511988887777',
+      type: 'text',
+      text: 'Oi',
+      replyTo: wamid,
+    });
+    expect(r.wamid).toMatch(/^wamid\./);
+    await api().markRead('PN1', wamid);
+  });
+
+  it('mídia: sobe, consulta e baixa os mesmos bytes; download exige token', async () => {
+    const data = Buffer.from('imagem-de-teste');
+    const { id } = await api().uploadMedia('PN1', { data, mime: 'image/png', filename: 'a.png' });
+    const info = await api().getMedia(id);
+    expect(info).toMatchObject({ mimeType: 'image/png', fileSize: data.length });
+    expect(info.sha256).toBe(createHash('sha256').update(data).digest('hex'));
+    expect((await api().downloadMedia(info.url, 1000)).equals(data)).toBe(true);
+    expect((await fetch(info.url)).status).toBe(401);
+  });
+
+  it('entrada só com BSUID (sem telefone) e com imagem', async () => {
+    await inbound({
+      userId: 'BR.777',
+      noPhone: true,
+      type: 'image',
+      media: { mime: 'image/jpeg', data: Buffer.from('jpg').toString('base64') },
+      caption: 'olha',
+    });
+    const value = (received[0] as { entry: { changes: { value: Record<string, unknown> }[] }[] })
+      .entry[0]?.changes[0]?.value as {
+      contacts: Record<string, unknown>[];
+      messages: Record<string, unknown>[];
+    };
+    const m = value.messages[0] as Record<string, unknown>;
+    expect(m.from).toBeUndefined();
+    expect(m.from_user_id).toBe('BR.777');
+    expect(value.contacts[0]?.wa_id).toBeUndefined();
+    const img = m.image as { id: string; caption: string; mime_type: string };
+    expect(img).toMatchObject({ caption: 'olha', mime_type: 'image/jpeg' });
+    expect((await api().downloadMedia((await api().getMedia(img.id)).url, 100)).toString()).toBe(
+      'jpg',
+    );
+    // responder ao BSUID dentro da janela
+    const r = await api().sendMessage('PN1', { recipient: 'BR.777', type: 'text', text: 'Oi' });
+    expect(r.wamid).toMatch(/^wamid\./);
   });
 });

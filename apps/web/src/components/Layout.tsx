@@ -2,7 +2,9 @@ import { BrandMark, Wordmark } from '@bm/ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
+import { useInboxStream, useUnreadAttention } from '../lib/inbox-stream';
 import { APPROVAL_LABELS, MEMBER_ROLE_LABELS, ROLE_LABELS } from '../lib/labels';
+import { useInboxSummary } from '../lib/queries';
 import type { Permission } from '../lib/types';
 import {
   IconBuilding,
@@ -32,6 +34,8 @@ export interface NavItem {
   permission?: Permission;
   /** Aparece na barra inferior do celular (no máximo 4). */
   primary?: boolean;
+  /** Número no selo (ex.: conversas não lidas). */
+  badge?: number;
 }
 
 const PLATFORM_NAV: NavItem[] = [
@@ -71,6 +75,13 @@ const PLATFORM_NAV: NavItem[] = [
 export const CUSTOMER_NAV: NavItem[] = [
   { to: '/inicio', label: 'Início', icon: <IconHome />, primary: true },
   {
+    to: '/conversas',
+    label: 'Conversas',
+    icon: <IconChat />,
+    permission: 'inbox.read',
+    primary: true,
+  },
+  {
     to: '/disparos',
     label: 'Disparos',
     icon: <IconSend />,
@@ -91,7 +102,7 @@ export const CUSTOMER_NAV: NavItem[] = [
     permission: 'templates.read',
     primary: true,
   },
-  { to: '/whatsapp', label: 'WhatsApp', icon: <IconChat />, permission: 'assets.read' },
+  { to: '/whatsapp', label: 'WhatsApp', icon: <IconPhone />, permission: 'assets.read' },
   { to: '/numero', label: 'Números', icon: <IconPhone />, permission: 'numbers.read' },
   { to: '/opt-out', label: 'Opt-out', icon: <IconShield />, permission: 'contacts.read' },
   { to: '/projetos', label: 'Projetos', icon: <IconFolder />, permission: 'tenants.read' },
@@ -102,9 +113,32 @@ export const CUSTOMER_NAV: NavItem[] = [
 const COLLAPSED_KEY = 'vendra.sidebarCollapsed';
 
 function useNavItems(): NavItem[] {
-  const { kind, can } = useAuth();
+  const { kind, can, tenant } = useAuth();
+  const inbox = kind === 'customer' && can('inbox.read');
+  const tenantId = tenant?.tenantId ?? '';
+  // tempo real da caixa para o selo do menu (a tela de conversas usa o mesmo canal)
+  useInboxStream(tenantId, inbox);
+  const summary = useInboxSummary(tenantId, inbox);
+  useUnreadAttention(inbox ? summary.data?.unread : undefined);
   const items = kind === 'customer' ? CUSTOMER_NAV : PLATFORM_NAV;
-  return items.filter((n) => !n.permission || can(n.permission));
+  return items
+    .filter((n) => !n.permission || can(n.permission))
+    .map((n) => (n.to === '/conversas' ? { ...n, badge: summary.data?.unread } : n));
+}
+
+function NavBadge({ n, compact }: { n?: number; compact?: boolean }) {
+  if (!n) return null;
+  return (
+    <span
+      className={cx(
+        'grid min-w-5 place-items-center rounded-full bg-accent px-1.5 text-[11px] leading-5 font-semibold text-on-accent',
+        compact ? 'absolute -top-1 -right-2' : 'ml-auto',
+      )}
+    >
+      {n > 99 ? '99+' : n}
+      <span className="sr-only"> não lidas</span>
+    </span>
+  );
 }
 
 function NavList({
@@ -134,8 +168,12 @@ function NavList({
               )
             }
           >
-            {n.icon}
+            <span className="relative">
+              {n.icon}
+              {collapsed && <NavBadge n={n.badge} compact />}
+            </span>
             <span className={cx(collapsed && 'sr-only')}>{n.label}</span>
+            {!collapsed && <NavBadge n={n.badge} />}
           </NavLink>
         </li>
       ))}
@@ -387,7 +425,10 @@ export function Layout() {
                     )
                   }
                 >
-                  {n.icon}
+                  <span className="relative">
+                    {n.icon}
+                    <NavBadge n={n.badge} compact />
+                  </span>
                   {n.label}
                 </NavLink>
               </li>

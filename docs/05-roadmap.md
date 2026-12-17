@@ -272,3 +272,24 @@ interface (23 cenários × 3 tamanhos de tela). Instabilidade conhecida: raramen
 rodada da API inteira (passa isolada e em rodadas seguidas; causa ainda não reproduzida).
 
 **Próximo:** F2 — caixa de entrada (conversas, janela de 24 h, mídia, tempo real; atribuição, notas e respostas rápidas).
+
+### F2 — Caixa de entrada ✅ (17/12/2026)
+
+Plano `docs/superpowers/plans/2026-12-17-f2-caixa-de-entrada.md`. Migrations 0014–0015. Referência Meta validada: docs/10 §15.
+
+| Item | Status | Observações |
+|---|---|---|
+| Conversas a partir do webhook | ✅ | Texto, mídia, localização, contatos, botões, reação, não suportada; BSUID sem telefone; idempotente pelo wamid; resposta a disparo ligada à campanha; opt-out vira nota na conversa |
+| Janela de 24 h | ✅ | Texto/mídia só com a janela aberta; fora dela, modelo aprovado (cobrado ao preço do plano, estorno se a Meta recusar); 131047 fecha a janela no painel |
+| Mídia | ✅ | Download ao chegar (ID vale 7 dias), sha256, backoff; envio por upload (tipos e tamanhos da Meta). ⚠️ volume sem cópia fora da VPS |
+| Tempo real | ✅ | `pg_notify` + SSE; selo de não lidas, título "(n) Vendra" e aviso do navegador |
+| Atendimento | ✅ | Atribuir (atendente só para si), encerrar/reabrir, notas internas, respostas rápidas com "/" |
+| Tela | ✅ | Lista + conversa no computador, uma coluna no celular/tablet; aba Conversas na área admin |
+
+Decisões tomadas sem o Yuri (autonomia de 17/12): resposta livre grátis na plataforma; modelo pela caixa só sem mídia/botão
+com variável; reação não abre a janela (⚠️ a validar); contato só com BSUID não recebe modelo (`recipient` em template não
+validado).
+
+**Testes atuais:** 252 da API, 46 do painel, 34 shared, 37 meta-client, 16 meta-sim, 13 banco + e2e (inclui 6 da caixa).
+
+**Próximo:** F3 — automações e CRM (spec §6.5).

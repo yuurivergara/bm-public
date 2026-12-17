@@ -1,5 +1,5 @@
 /** Consultas compartilhadas (TanStack Query). Chaves estáveis para invalidar depois de ações. */
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api } from './api';
 import type {
   Assets,
@@ -9,11 +9,16 @@ import type {
   CompanyProfile,
   ContactImport,
   ContactList,
+  Conversation,
+  ConversationFilter,
+  InboxMessage,
+  InboxSummary,
   LedgerEntry,
   OnboardingLinks,
   Page,
   PhoneHealth,
   Project,
+  QuickReply,
   Suppression,
   Template,
   Tenant,
@@ -186,5 +191,71 @@ export const useProjects = (id: string) =>
   useQuery({
     queryKey: customerKeys.projects(id),
     queryFn: () => api.get<{ data: Project[] }>(`${t(id)}/projects`).then((r) => r.data),
+    enabled: !!id,
+  });
+
+// ------------------------------------------------------------------ caixa de entrada (F2)
+
+export const inboxKeys = {
+  all: (id: string) => ['inbox', id] as const,
+  conversations: (id: string, filter: string, q: string, phone: string) =>
+    ['inbox', id, 'conversations', filter, q, phone] as const,
+  conversation: (id: string, cid: string) => ['inbox', id, 'conversation', cid] as const,
+  messages: (id: string, cid: string) => ['inbox', id, 'messages', cid] as const,
+  summary: (id: string) => ['inbox', id, 'summary'] as const,
+  quickReplies: (id: string) => ['inbox', id, 'quick-replies'] as const,
+};
+
+export const useConversations = (
+  id: string,
+  opts: { filter: ConversationFilter; q: string; phoneNumberId: string },
+) =>
+  useInfiniteQuery({
+    queryKey: inboxKeys.conversations(id, opts.filter, opts.q, opts.phoneNumberId),
+    queryFn: ({ pageParam }) =>
+      api.get<{ data: Conversation[]; next: string | null }>(`${t(id)}/inbox/conversations`, {
+        filter: opts.filter,
+        q: opts.q || undefined,
+        phoneNumberId: opts.phoneNumberId || undefined,
+        before: pageParam || undefined,
+      }),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next ?? undefined,
+    enabled: !!id,
+  });
+
+export const useConversation = (id: string, cid: string) =>
+  useQuery({
+    queryKey: inboxKeys.conversation(id, cid),
+    queryFn: () => api.get<Conversation>(`${t(id)}/inbox/conversations/${cid}`),
+    enabled: !!id && !!cid,
+  });
+
+export const useInboxMessages = (id: string, cid: string) =>
+  useInfiniteQuery({
+    queryKey: inboxKeys.messages(id, cid),
+    queryFn: ({ pageParam }) =>
+      api.get<{ data: InboxMessage[]; next: string | null }>(
+        `${t(id)}/inbox/conversations/${cid}/messages`,
+        { before: pageParam || undefined },
+      ),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next ?? undefined,
+    enabled: !!id && !!cid,
+  });
+
+export const useInboxSummary = (id: string, enabled = true) =>
+  useQuery({
+    queryKey: inboxKeys.summary(id),
+    queryFn: () => api.get<InboxSummary>(`${t(id)}/inbox/summary`),
+    enabled: !!id && enabled,
+    refetchInterval: 60_000,
+  });
+
+export const useQuickReplies = (id: string) =>
+  useQuery({
+    queryKey: inboxKeys.quickReplies(id),
+    queryFn: () =>
+      api.get<{ data: QuickReply[] }>(`${t(id)}/inbox/quick-replies`).then((r) => r.data),
     enabled: !!id,
   });

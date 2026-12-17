@@ -41,6 +41,11 @@ import { ImportProcessor } from './contacts/import-processor.service';
 import { ImportsService } from './contacts/imports.service';
 import { CoreModule } from './core/core.module';
 import { HealthController } from './health/health.controller';
+import { InboxController } from './inbox/inbox.controller';
+import { InboxService } from './inbox/inbox.service';
+import { InboxEvents } from './inbox/inbox-events.service';
+import { MediaWorker } from './inbox/media-worker.service';
+import { QuickRepliesService } from './inbox/quick-replies.service';
 import { MailService } from './mail/mail.service';
 import { NumberCodeService } from './numbers/number-code.service';
 import { NumbersController } from './numbers/numbers.controller';
@@ -104,6 +109,7 @@ class AppModule {
         TemplatesController,
         ContactsController,
         CampaignsController,
+        InboxController,
         MetaWebhooksController,
         OnboardingLinksController,
         ConnectController,
@@ -135,6 +141,10 @@ class AppModule {
         CampaignEngine,
         OnboardingService,
         MetaPoller,
+        InboxEvents,
+        MediaWorker,
+        InboxService,
+        QuickRepliesService,
         ...ASSET_WEBHOOK_HANDLERS,
         ...TEMPLATE_WEBHOOK_HANDLERS,
         ...MESSAGE_WEBHOOK_HANDLERS,

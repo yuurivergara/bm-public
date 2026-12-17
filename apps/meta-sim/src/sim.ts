@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appSecretProof, signMetaPayload } from '@bm/meta-client';
+import multipart from '@fastify/multipart';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 
 /**
@@ -33,8 +34,11 @@ export interface InjectedError {
   method?: string;
   /** Trecho do caminho (sem versão), ex.: "/phone_numbers". */
   pathIncludes?: string;
-  status: number;
-  error: {
+  /** Segura a resposta por este tempo (simula a Meta lenta: timeout com o pedido já processado). */
+  delayMs?: number;
+  /** Sem `status`/`error`, só atrasa e responde normalmente. */
+  status?: number;
+  error?: {
     message: string;
     type?: string;
     code: number;
@@ -59,6 +63,19 @@ export interface SimMessage {
   wabaId: string;
   to: string;
   template: { name: string; language: string; parameters: unknown[]; components?: unknown[] };
+  at: string;
+}
+
+/** Mensagem de atendimento aceita (F2). */
+export interface SimServiceMessage {
+  wamid: string;
+  phoneId: string;
+  wabaId: string;
+  /** telefone (só dígitos) ou BSUID */
+  to: string;
+  type: string;
+  content: unknown;
+  replyTo?: string;
   at: string;
 }
 
@@ -114,12 +131,24 @@ export class MetaSimState {
   readonly signupCodes = new Map<string, string>();
   /** Mensagens aceitas em POST /{phone}/messages, por wamid. */
   readonly messages = new Map<string, SimMessage>();
+  /** Mensagens de atendimento (texto/mídia) aceitas, por wamid (F2). */
+  readonly serviceMessages = new Map<string, SimServiceMessage>();
+  /** Última mensagem do usuário por `phoneId|telefone` e `phoneId|BSUID` (janela de 24 h). */
+  readonly lastInbound = new Map<string, number>();
+  /** Mídia enviada por upload ou recebida (id → bytes). */
+  readonly media = new Map<
+    string,
+    { data: Buffer; mime: string; sha256: string; phoneId: string }
+  >();
 
   reset() {
     this.signupCodes.clear();
     this.verificationCodes.clear();
     this.registrationAttempts.clear();
     this.messages.clear();
+    this.serviceMessages.clear();
+    this.lastInbound.clear();
+    this.media.clear();
     this.objects.clear();
     this.tokens.clear();
     this.subscribedApps.clear();
@@ -194,6 +223,10 @@ export function createMetaSim(opts: MetaSimOptions) {
   const appId = opts.appId ?? '1000000000000001';
   const state = new MetaSimState();
   const app: FastifyInstance = Fastify({ logger: opts.logger ?? false });
+  void app.register(multipart, { limits: { fileSize: 101 * 1024 * 1024, files: 1 } });
+  const WINDOW_MS = 24 * 3600 * 1000;
+  const newMediaId = () =>
+    String(Date.now()) + String(Math.floor(Math.random() * 1e6)).padStart(6, '0');
 
   const v = opts.graphVersion;
 
@@ -243,7 +276,10 @@ export function createMetaSim(opts: MetaSimOptions) {
       at: new Date().toISOString(),
     });
     const injected = state.takeError(req.method, rel);
-    if (injected) return graphError(reply, injected.status, injected.error);
+    if (injected?.delayMs) await new Promise((r) => setTimeout(r, injected.delayMs));
+    if (injected?.status && injected.error) {
+      return graphError(reply, injected.status, injected.error);
+    }
   });
 
   // ---------------------------------------------------------------- Graph API
@@ -594,6 +630,17 @@ export function createMetaSim(opts: MetaSimOptions) {
   app.get<{ Params: { id: string } }>(`/${v}/:id`, async (req, reply) => {
     const token = auth(req, reply);
     if (!token) return reply;
+    const media = state.media.get(req.params.id);
+    if (media) {
+      return {
+        messaging_product: 'whatsapp',
+        url: `${req.protocol}://${req.headers.host}/_sim/media/${req.params.id}`,
+        mime_type: media.mime,
+        sha256: media.sha256,
+        file_size: String(media.data.length),
+        id: req.params.id,
+      };
+    }
     const obj = state.objects.get(req.params.id);
     if (!obj || !state.canAccess(token, obj.data.id)) return notFound(reply, req.params.id);
     return pickFields(obj.data, (req.query as Record<string, string>).fields);
@@ -640,6 +687,14 @@ export function createMetaSim(opts: MetaSimOptions) {
       };
     };
     if (b.messaging_product !== 'whatsapp') return invalidParam(reply, 'messaging_product');
+    const sb = (req.body ?? {}) as Record<string, unknown>;
+    if (sb.status === 'read') {
+      if (typeof sb.message_id !== 'string' || !sb.message_id) {
+        return graphError(reply, 400, { message: 'Invalid message_id', code: 131009 });
+      }
+      return { success: true };
+    }
+    if (b.type !== 'template') return serviceSend(reply, phone, sb);
     if (typeof b.to !== 'string' || !/^\+?\d{8,15}$/.test(b.to)) return invalidParam(reply, 'to');
     if (b.type !== 'template' || !b.template?.name || !b.template.language?.code) {
       return graphError(reply, 400, { message: 'Required parameter is missing', code: 131008 });
@@ -740,6 +795,91 @@ export function createMetaSim(opts: MetaSimOptions) {
     };
   });
 
+  /** Mensagem de atendimento (docs/10 §15): só dentro da janela de 24 h do usuário. */
+  function serviceSend(reply: FastifyReply, phone: StoredObject, b: Record<string, unknown>) {
+    const to = typeof b.to === 'string' ? b.to.replace(/\D/g, '') : undefined;
+    const recipient = typeof b.recipient === 'string' ? b.recipient : undefined;
+    if (!to === !recipient) return invalidParam(reply, 'to');
+    const type = String(b.type ?? '');
+    const content = b[type] as Record<string, unknown> | undefined;
+    if (!['text', 'image', 'video', 'document', 'audio'].includes(type) || !content) {
+      return graphError(reply, 400, { message: 'Required parameter is missing', code: 131008 });
+    }
+    if (type === 'text') {
+      const body = String(content.body ?? '');
+      if (!body || body.length > 4096) return invalidParam(reply, 'text.body');
+    } else if (!(typeof content.id === 'string' && state.media.has(content.id)) && !content.link) {
+      return graphError(reply, 400, { message: 'Media upload error', code: 131053 });
+    }
+    const key = `${phone.data.id}|${to ?? recipient}`;
+    const last = state.lastInbound.get(key);
+    if (!last || Date.now() - last > WINDOW_MS) {
+      return graphError(reply, 400, {
+        message:
+          'Re-engagement message: More than 24 hours have passed since the recipient last replied to the sender number.',
+        code: 131047,
+      });
+    }
+    const wamid = `wamid.${Buffer.from(randomUUID()).toString('base64')}`;
+    const msg: SimServiceMessage = {
+      wamid,
+      phoneId: String(phone.data.id),
+      wabaId: String(phone.parentId),
+      to: (to ?? recipient) as string,
+      type,
+      content,
+      replyTo: (b.context as { message_id?: string } | undefined)?.message_id,
+      at: new Date().toISOString(),
+    };
+    state.serviceMessages.set(wamid, msg);
+    return {
+      messaging_product: 'whatsapp',
+      contacts: [{ input: msg.to, wa_id: to ?? undefined }],
+      messages: [{ id: wamid }],
+    };
+  }
+
+  /** Upload de mídia (multipart: messaging_product, type, file) → {id}. */
+  app.post<{ Params: { id: string } }>(`/${v}/:id/media`, async (req, reply) => {
+    const token = auth(req, reply);
+    if (!token) return reply;
+    const phone = state.objects.get(req.params.id);
+    if (phone?.kind !== 'phone_number' || !state.canAccess(token, phone.data.id)) {
+      return notFound(reply, req.params.id);
+    }
+    let file: Buffer | undefined;
+    let mime = '';
+    let product = '';
+    for await (const part of req.parts()) {
+      if (part.type === 'file') {
+        file = await part.toBuffer();
+        mime ||= part.mimetype;
+      } else if (part.fieldname === 'type') mime = String(part.value);
+      else if (part.fieldname === 'messaging_product') product = String(part.value);
+    }
+    if (product !== 'whatsapp') return invalidParam(reply, 'messaging_product');
+    if (!file)
+      return graphError(reply, 400, { message: 'Required parameter is missing', code: 100 });
+    const id = newMediaId();
+    state.media.set(id, {
+      data: file,
+      mime,
+      sha256: createHash('sha256').update(file).digest('hex'),
+      phoneId: phone.data.id,
+    });
+    return { id };
+  });
+
+  /** URL de download da mídia: só com Bearer válido (docs/10 §15). */
+  app.get<{ Params: { id: string } }>('/_sim/media/:id', async (req, reply) => {
+    const header = req.headers.authorization ?? '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+    if (!state.tokens.get(token)?.valid) return reply.status(401).send('');
+    const m = state.media.get(req.params.id);
+    if (!m) return reply.status(404).send('');
+    return reply.type(m.mime).send(m.data);
+  });
+
   const metadataOf = (phoneId: string) => {
     const phone = state.objects.get(phoneId);
     return {
@@ -749,7 +889,12 @@ export function createMetaSim(opts: MetaSimOptions) {
   };
 
   /** Webhook de status (§3.1); `failed` leva errors[] com o código pedido (padrão 131026). */
-  function emitStatus(url: string, msg: SimMessage, status: string, errorCode?: number) {
+  function emitStatus(
+    url: string,
+    msg: Pick<SimMessage, 'wamid' | 'phoneId' | 'wabaId' | 'to'>,
+    status: string,
+    errorCode?: number,
+  ) {
     const ts = String(Math.floor(Date.now() / 1000));
     const st: Record<string, unknown> = {
       id: msg.wamid,
@@ -837,20 +982,40 @@ export function createMetaSim(opts: MetaSimOptions) {
     Params: { wamid: string };
     Body: { status: string; errorCode?: number; url?: string };
   }>('/_sim/messages/:wamid/status', async (req, reply) => {
-    const msg = state.messages.get(req.params.wamid);
+    const msg = state.messages.get(req.params.wamid) ?? state.serviceMessages.get(req.params.wamid);
     if (!msg) return reply.status(404).send({ error: 'mensagem desconhecida' });
     const url = req.body.url ?? opts.webhookUrl;
     if (!url) return reply.status(400).send({ error: 'webhookUrl não configurada' });
     return emitStatus(url, msg, req.body.status, req.body.errorCode);
   });
 
-  /** Mensagem recebida de um usuário (§3.2): texto ou toque em botão de resposta rápida. */
+  /**
+   * Mensagem recebida de um usuário (§3.2, docs/10 §15). Abre a janela de 24 h do par número×usuário.
+   * `noPhone`: chega só com BSUID (usuário com username). Devolve o wamid gerado.
+   */
   app.post<{
     Body: {
       phoneId: string;
-      from: string;
+      from?: string;
+      userId?: string;
+      noPhone?: boolean;
+      name?: string;
+      type?:
+        | 'text'
+        | 'image'
+        | 'audio'
+        | 'video'
+        | 'document'
+        | 'location'
+        | 'reaction'
+        | 'interactive';
       text?: string;
       button?: string;
+      caption?: string;
+      media?: { mime: string; data: string; filename?: string; voice?: boolean };
+      location?: { latitude: number; longitude: number; name?: string; address?: string };
+      reaction?: { messageId: string; emoji?: string };
+      interactive?: { id: string; title: string; list?: boolean };
       contextWamid?: string;
       url?: string;
     };
@@ -860,33 +1025,94 @@ export function createMetaSim(opts: MetaSimOptions) {
       return reply.status(404).send({ error: 'número desconhecido' });
     const url = req.body.url ?? opts.webhookUrl;
     if (!url) return reply.status(400).send({ error: 'webhookUrl não configurada' });
-    const from = req.body.from.replace(/\D/g, '');
-    const base = {
-      from,
-      id: `wamid.${Buffer.from(randomUUID()).toString('base64')}`,
+    const b = req.body;
+    const from = b.from?.replace(/\D/g, '');
+    const userId = b.userId ?? (from ? `BR.${from}` : undefined);
+    if (!from && !userId) return reply.status(400).send({ error: 'from ou userId' });
+    const wamid = `wamid.${Buffer.from(randomUUID()).toString('base64')}`;
+    const base: Record<string, unknown> = {
+      ...(from && !b.noPhone ? { from } : {}),
+      ...(userId ? { from_user_id: userId } : {}),
+      id: wamid,
       timestamp: String(Math.floor(Date.now() / 1000)),
     };
-    const message = req.body.button
-      ? {
-          context: {
-            from: metadataOf(phone.data.id).display_phone_number,
-            id: req.body.contextWamid ?? 'wamid.sim',
-          },
-          ...base,
-          type: 'button',
-          button: { payload: req.body.button, text: req.body.button },
-        }
-      : { ...base, type: 'text', text: { body: req.body.text ?? '' } };
-    return emitWebhook(url, {
+    const ctx = b.contextWamid
+      ? { context: { from: metadataOf(phone.data.id).display_phone_number, id: b.contextWamid } }
+      : {};
+    let message: Record<string, unknown>;
+    if (b.button) {
+      message = {
+        context: {
+          from: metadataOf(phone.data.id).display_phone_number,
+          id: b.contextWamid ?? 'wamid.sim',
+        },
+        ...base,
+        type: 'button',
+        button: { payload: b.button, text: b.button },
+      };
+    } else if (b.media && ['image', 'audio', 'video', 'document'].includes(b.type ?? '')) {
+      const data = Buffer.from(b.media.data, 'base64');
+      const id = newMediaId();
+      const sha256 = createHash('sha256').update(data).digest('hex');
+      state.media.set(id, { data, mime: b.media.mime, sha256, phoneId: phone.data.id });
+      const type = b.type as string;
+      message = {
+        ...ctx,
+        ...base,
+        type,
+        [type]: {
+          id,
+          mime_type: b.media.mime,
+          sha256,
+          ...(b.caption && type !== 'audio' ? { caption: b.caption } : {}),
+          ...(type === 'document' ? { filename: b.media.filename ?? 'arquivo' } : {}),
+          ...(type === 'audio' ? { voice: b.media.voice ?? false } : {}),
+        },
+      };
+    } else if (b.type === 'location' && b.location) {
+      message = { ...ctx, ...base, type: 'location', location: b.location };
+    } else if (b.type === 'reaction' && b.reaction) {
+      message = {
+        ...base,
+        type: 'reaction',
+        reaction: {
+          message_id: b.reaction.messageId,
+          ...(b.reaction.emoji ? { emoji: b.reaction.emoji } : {}),
+        },
+      };
+    } else if (b.type === 'interactive' && b.interactive) {
+      const it = b.interactive;
+      message = {
+        ...ctx,
+        ...base,
+        type: 'interactive',
+        interactive: it.list
+          ? { type: 'list_reply', list_reply: { id: it.id, title: it.title } }
+          : { type: 'button_reply', button_reply: { id: it.id, title: it.title } },
+      };
+    } else {
+      message = { ...ctx, ...base, type: 'text', text: { body: b.text ?? '' } };
+    }
+    const now = Date.now();
+    if (from) state.lastInbound.set(`${phone.data.id}|${from}`, now);
+    if (userId) state.lastInbound.set(`${phone.data.id}|${userId}`, now);
+    const res = await emitWebhook(url, {
       entryId: String(phone.parentId),
       field: 'messages',
       value: {
         messaging_product: 'whatsapp',
         metadata: metadataOf(phone.data.id),
-        contacts: [{ profile: { name: 'Usuário (sim)' }, wa_id: from }],
+        contacts: [
+          {
+            profile: { name: b.name ?? 'Usuário (sim)' },
+            ...(from && !b.noPhone ? { wa_id: from } : {}),
+            ...(userId ? { user_id: userId } : {}),
+          },
+        ],
         messages: [message],
       },
     });
+    return { ...(res as object), wamid };
   });
 
   /** Preferência de marketing do usuário (§3.3): stop | resume. */

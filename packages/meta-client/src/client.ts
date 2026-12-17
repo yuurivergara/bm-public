@@ -208,7 +208,7 @@ export class MetaClient {
 }
 
 export class MetaAssetsApi {
-  private readonly http: Pick<GraphHttp, 'request'>;
+  private readonly http: Pick<GraphHttp, 'request' | 'download'>;
 
   constructor(
     http: GraphHttp,
@@ -216,8 +216,109 @@ export class MetaAssetsApi {
     appSecret?: string,
   ) {
     this.http = appSecret
-      ? { request: (t, m, p, init = {}) => http.request(t, m, p, { ...init, appSecret }) }
+      ? {
+          request: (t, m, p, init = {}) => http.request(t, m, p, { ...init, appSecret }),
+          download: (t, u, max) => http.download(t, u, max),
+        }
       : http;
+  }
+
+  /**
+   * Mensagem de atendimento (dentro da janela de 24 h; docs/10 §15). Destino: `to` (telefone) ou
+   * `recipient` (BSUID), exatamente um. `replyTo` = wamid citado (`context.message_id`).
+   */
+  async sendMessage(phoneNumberId: string, input: SendMessageInput): Promise<SendMessageResult> {
+    if (!input.to === !input.recipient) {
+      throw new Error('Informe exatamente um destino: to (telefone) ou recipient (BSUID)');
+    }
+    const content: Record<string, unknown> =
+      input.type === 'text'
+        ? { text: { body: input.text, preview_url: input.previewUrl ?? false } }
+        : input.type === 'audio'
+          ? { audio: { id: input.mediaId } }
+          : input.type === 'document'
+            ? {
+                document: {
+                  id: input.mediaId,
+                  ...(input.caption ? { caption: input.caption } : {}),
+                  ...(input.filename ? { filename: input.filename } : {}),
+                },
+              }
+            : {
+                [input.type]: {
+                  id: input.mediaId,
+                  ...(input.caption ? { caption: input.caption } : {}),
+                },
+              };
+    const res = await this.http.request<{
+      contacts?: { wa_id?: string }[];
+      messages?: { id: string; message_status?: string }[];
+    }>(this.token, 'POST', `/${encodeURIComponent(phoneNumberId)}/messages`, {
+      body: {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        ...(input.to ? { to: input.to } : { recipient: input.recipient }),
+        type: input.type,
+        ...content,
+        ...(input.replyTo ? { context: { message_id: input.replyTo } } : {}),
+      },
+    });
+    const msg = res.data.messages?.[0];
+    if (!msg?.id) throw new Error('Resposta de envio sem messages[0].id');
+    return {
+      wamid: msg.id,
+      messageStatus: msg.message_status,
+      waId: res.data.contacts?.[0]?.wa_id,
+    };
+  }
+
+  /** Marca a mensagem recebida (e as anteriores da conversa) como lida. */
+  async markRead(phoneNumberId: string, wamid: string): Promise<void> {
+    await this.http.request(this.token, 'POST', `/${encodeURIComponent(phoneNumberId)}/messages`, {
+      body: { messaging_product: 'whatsapp', status: 'read', message_id: wamid },
+    });
+  }
+
+  /** Sobe mídia para enviar depois pelo id (o id vale 30 dias). */
+  async uploadMedia(
+    phoneNumberId: string,
+    file: { data: Buffer; mime: string; filename: string },
+  ): Promise<{ id: string }> {
+    const form = new FormData();
+    form.set('messaging_product', 'whatsapp');
+    form.set('type', file.mime);
+    form.set('file', new Blob([new Uint8Array(file.data)], { type: file.mime }), file.filename);
+    const res = await this.http.request<{ id?: string }>(
+      this.token,
+      'POST',
+      `/${encodeURIComponent(phoneNumberId)}/media`,
+      { form },
+    );
+    if (!res.data.id) throw new Error('Upload de mídia sem id');
+    return { id: res.data.id };
+  }
+
+  /** URL de download (vale 5 min) e dados da mídia. ID de webhook vale 7 dias. */
+  async getMedia(
+    mediaId: string,
+  ): Promise<{ url: string; mimeType: string; sha256: string; fileSize: number }> {
+    const res = await this.http.request<{
+      url?: string;
+      mime_type?: string;
+      sha256?: string;
+      file_size?: string | number;
+    }>(this.token, 'GET', `/${encodeURIComponent(mediaId)}`);
+    if (!res.data.url) throw new Error('Mídia sem url');
+    return {
+      url: res.data.url,
+      mimeType: res.data.mime_type ?? 'application/octet-stream',
+      sha256: res.data.sha256 ?? '',
+      fileSize: Number(res.data.file_size ?? 0),
+    };
+  }
+
+  downloadMedia(url: string, maxBytes: number): Promise<Buffer> {
+    return this.http.download(this.token, url, maxBytes);
   }
 
   async getBusiness(businessId: string): Promise<MetaBusiness> {
@@ -462,6 +563,14 @@ export class MetaAssetsApi {
     };
   }
 }
+
+/** Mensagem de atendimento (docs/10 §15). */
+export type SendMessageInput = { to?: string; recipient?: string; replyTo?: string } & (
+  | { type: 'text'; text: string; previewUrl?: boolean }
+  | { type: 'image' | 'video'; mediaId: string; caption?: string }
+  | { type: 'document'; mediaId: string; caption?: string; filename?: string }
+  | { type: 'audio'; mediaId: string }
+);
 
 /**
  * Template com variáveis no corpo, mídia no cabeçalho (por link) e botões de link com variável ou de

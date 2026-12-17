@@ -169,11 +169,10 @@ describe('papéis de membro', () => {
     }
   });
 
-  it('agente e visualizador só leem', () => {
+  it('visualizador só lê; o atendente só responde na caixa de entrada (F2)', () => {
     const writes = (Object.keys(PERMISSIONS) as Permission[]).filter((p) => !p.endsWith('.read'));
-    for (const role of ['agent', 'viewer'] as const) {
-      expect(writes.filter((p) => canMember(role, p))).toEqual([]);
-    }
+    expect(writes.filter((p) => canMember('viewer', p))).toEqual([]);
+    expect(writes.filter((p) => canMember('agent', p))).toEqual(['inbox.reply']);
   });
 
   it('visualizador da empresa não inicia disparo (403)', async () => {
