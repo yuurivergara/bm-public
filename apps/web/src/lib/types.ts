@@ -154,7 +154,7 @@ export interface TemplateComponent {
   type: string;
   format?: string;
   text?: string;
-  buttons?: { type: string; text: string }[];
+  buttons?: { type: string; text: string; url?: string }[];
   example?: unknown;
 }
 
@@ -371,6 +371,13 @@ export interface Campaign {
   reservedMillis?: number | string;
   chargedCount?: number;
   numbers?: CampaignNumber[];
+}
+
+/** Mídia do cabeçalho, fim do link dos botões e cupom (f1-07). */
+export interface TemplateParams {
+  headerMediaLink?: string;
+  buttonUrl?: Record<string, VariableBinding>;
+  couponCode?: string;
 }
 
 export interface CampaignNumber {

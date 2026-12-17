@@ -70,6 +70,45 @@ test.describe('disparo completo (F1)', () => {
     await shot(page, info, 'disparo-agendado');
   });
 
+  test('modelo com imagem, link com variável e cupom', async ({ page }, info) => {
+    const c = await createCustomer(page, 'Loja do Cupom');
+    const seed = await seedDispatch(c.tenantId, 10);
+    await page.goto('/app/disparos/novo');
+    await page.getByLabel(seed.phones[0]?.display as string).check();
+    await page.getByRole('button', { name: 'Continuar' }).click();
+    await page.getByLabel(seed.listName).check();
+    await page.getByRole('button', { name: 'Continuar' }).click();
+    await page.getByRole('radio', { name: /^cupom_natal\s/ }).check();
+    await page.getByRole('button', { name: 'Continuar' }).click();
+
+    // sem preencher: mostra o que falta
+    await page.getByRole('button', { name: 'Continuar' }).click();
+    await expect(page.getByText('Informe o link da imagem.')).toBeVisible();
+    await expect(page.getByText('Escolha o que vai no fim do link.')).toBeVisible();
+    await expect(page.getByText('Informe o código do cupom.')).toBeVisible();
+
+    await page
+      .getByLabel('Link da imagem do cabeçalho')
+      .fill('https://cdn.loja.exemplo.com/natal.jpg');
+    await page.getByLabel('Fim do link do botão Ver produto', { exact: true }).fill('tenis-azul');
+    await page.getByLabel('Código do cupom').fill('NATAL20');
+    await expect(page.getByText('Imagem do cabeçalho').first()).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await shot(page, info, 'disparo-modelo-rico');
+    await page.getByRole('button', { name: 'Continuar' }).click();
+    await page.getByRole('button', { name: 'Continuar' }).click();
+
+    await page.getByRole('button', { name: /^Disparar agora para/ }).click();
+    await expect(page).toHaveURL(/\/app\/disparos\/[0-9a-f-]{36}$/);
+    const id = page.url().split('/').pop() as string;
+    const [row] = await db()`select template_params from campaigns where id = ${id}`;
+    expect(row?.template_params).toEqual({
+      headerMediaLink: 'https://cdn.loja.exemplo.com/natal.jpg',
+      buttonUrl: { '1': { source: 'fixed', value: 'tenis-azul' } },
+      couponCode: 'NATAL20',
+    });
+  });
+
   test('relatório: funil, A/B, por número, falhas e recomendações', async ({ page }, info) => {
     const c = await createCustomer(page, 'Loja do Relatório');
     const seed = await seedDispatch(c.tenantId, 60);

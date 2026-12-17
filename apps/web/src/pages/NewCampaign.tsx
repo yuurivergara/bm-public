@@ -57,6 +57,10 @@ import {
 } from '../lib/queries';
 import {
   bindingErrors,
+  type HeaderMedia,
+  mediaName,
+  mergeNeeds,
+  paramsErrors,
   positionalVariables,
   renderTemplate,
   resolveBinding,
@@ -64,12 +68,14 @@ import {
   templateButtons,
   templateFooter,
   templateHeader,
+  templateNeeds,
 } from '../lib/templates';
 import type {
   Campaign,
   CampaignEstimate,
   ListMember,
   Template,
+  TemplateParams,
   VariableBinding,
 } from '../lib/types';
 
@@ -121,6 +127,7 @@ export function NewCampaignPage() {
   const [abOn, setAbOn] = useState(false);
   const [templateBId, setTemplateBId] = useState('');
   const [abSplit, setAbSplit] = useState(50);
+  const [tparams, setTparams] = useState<TemplateParams>({});
   const [pace, setPace] = useState<Pace>(() => ({
     when: 'now',
     scheduledAt: localInput(new Date(Date.now() + 60 * 60_000)),
@@ -203,6 +210,28 @@ export function NewCampaignPage() {
       .map((id) => [id, 'Use um número inteiro maior que zero']),
   );
   const pErrors = paceErrors(pace);
+  const needs = template
+    ? mergeNeeds(templateNeeds(template), templateB ? templateNeeds(templateB) : undefined)
+    : undefined;
+  const hasExtras =
+    !!needs && (!!needs.headerMedia || needs.urlButtons.length > 0 || needs.copyCode !== null);
+  const tErrors = needs ? paramsErrors(needs, tparams) : {};
+  const varsStep = vars.length > 0 || hasExtras;
+  /** Só os parâmetros que o(s) modelo(s) pedem. */
+  const cleanParams = (): TemplateParams | undefined => {
+    if (!needs || !hasExtras) return undefined;
+    return {
+      ...(needs.headerMedia ? { headerMediaLink: tparams.headerMediaLink?.trim() } : {}),
+      ...(needs.urlButtons.length
+        ? {
+            buttonUrl: Object.fromEntries(
+              needs.urlButtons.map((u) => [String(u.index), tparams.buttonUrl?.[String(u.index)]]),
+            ) as Record<string, VariableBinding>,
+          }
+        : {}),
+      ...(needs.copyCode !== null ? { couponCode: tparams.couponCode?.trim() } : {}),
+    };
+  };
   const attrKeys = useMemo(
     () => [...new Set((members.data ?? []).flatMap((m) => Object.keys(m.attributes ?? {})))].sort(),
     [members.data],
@@ -253,6 +282,7 @@ export function NewCampaignPage() {
           cap: phoneIds.length > 1 ? posInt(caps[id] ?? '') : null,
         })),
         variables: bindings,
+        templateParams: cleanParams(),
         templateBId: templateB ? templateB.id : null,
         abSplit: templateB ? abSplit : null,
         scheduledAt: pace.when === 'schedule' ? new Date(pace.scheduledAt).toISOString() : null,
@@ -503,33 +533,39 @@ export function NewCampaignPage() {
             />
           ) : (
             <div className="space-y-3">
-              {approved.map((t: Template) => (
-                <label
-                  key={t.id}
-                  htmlFor={`nc-t-${t.id}`}
-                  className={`block cursor-pointer rounded-xl border p-3.5 ${templateId === t.id ? 'border-accent bg-accent-soft' : 'border-line hover:bg-subtle'}`}
-                >
-                  <span className="flex items-center gap-3">
-                    <input
-                      id={`nc-t-${t.id}`}
-                      type="radio"
-                      name="nc-template"
-                      checked={templateId === t.id}
-                      onChange={() => setTemplateId(t.id)}
-                      className="size-4 accent-[var(--accent)]"
+              {approved.map((t: Template) => {
+                const why = templateNeeds(t).unsupported;
+                return (
+                  <label
+                    key={t.id}
+                    htmlFor={`nc-t-${t.id}`}
+                    className={`block rounded-xl border p-3.5 ${why ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'} ${templateId === t.id ? 'border-accent bg-accent-soft' : 'border-line hover:bg-subtle'}`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <input
+                        id={`nc-t-${t.id}`}
+                        type="radio"
+                        name="nc-template"
+                        checked={templateId === t.id}
+                        disabled={!!why}
+                        onChange={() => setTemplateId(t.id)}
+                        className="size-4 accent-[var(--accent)]"
+                      />
+                      <span className="font-medium text-fg">{t.name}</span>
+                      <span className="text-xs text-muted">{t.language}</span>
+                    </span>
+                    {why && <span className="mt-1 block text-xs text-warn">{why}</span>}
+                    <MessagePreview
+                      className="mt-3"
+                      media={templateNeeds(t).headerMedia}
+                      header={templateHeader(t)}
+                      body={templateBody(t)}
+                      footer={templateFooter(t)}
+                      buttons={templateButtons(t)}
                     />
-                    <span className="font-medium text-fg">{t.name}</span>
-                    <span className="text-xs text-muted">{t.language}</span>
-                  </span>
-                  <MessagePreview
-                    className="mt-3"
-                    header={templateHeader(t)}
-                    body={templateBody(t)}
-                    footer={templateFooter(t)}
-                    buttons={templateButtons(t)}
-                  />
-                </label>
-              ))}
+                  </label>
+                );
+              })}
             </div>
           )}
           {template && approved.length > 1 && (
@@ -551,7 +587,7 @@ export function NewCampaignPage() {
                     >
                       <option value="">Escolha o modelo B…</option>
                       {approved
-                        .filter((t) => t.id !== templateId)
+                        .filter((t) => t.id !== templateId && !templateNeeds(t).unsupported)
                         .map((t) => (
                           <option key={t.id} value={t.id}>
                             {t.name} ({t.language})
@@ -578,6 +614,7 @@ export function NewCampaignPage() {
                     <div className="sm:col-span-2">
                       <p className="mb-2 text-sm font-medium text-fg">Modelo B</p>
                       <MessagePreview
+                        media={templateNeeds(templateB).headerMedia}
                         header={templateHeader(templateB)}
                         body={templateBody(templateB)}
                         footer={templateFooter(templateB)}
@@ -592,7 +629,7 @@ export function NewCampaignPage() {
           <NavButtons
             onBack={() => setStep(2)}
             nextDisabled={!template || (abOn && !templateB)}
-            onNext={() => setStep(vars.length ? 4 : 5)}
+            onNext={() => setStep(varsStep ? 4 : 5)}
           />
         </Card>
       )}
@@ -600,7 +637,7 @@ export function NewCampaignPage() {
       {step === 4 && template && (
         <Card
           title="Preencha as partes variáveis"
-          description="Escolha o que entra em cada {{número}} da mensagem."
+          description="Escolha o que entra em cada {{número}} da mensagem e complete o que o modelo pede."
         >
           <div className="grid gap-6 lg:grid-cols-2">
             <div className="space-y-5">
@@ -662,10 +699,99 @@ export function NewCampaignPage() {
                   </fieldset>
                 );
               })}
+              {needs?.headerMedia && (
+                <Field
+                  label={`Link ${mediaName(needs.headerMedia)} do cabeçalho`}
+                  htmlFor="nc-media"
+                  hint="Um link público https. O WhatsApp baixa o arquivo na hora do envio."
+                  error={showErrors ? tErrors.headerMediaLink : undefined}
+                >
+                  <Input
+                    id="nc-media"
+                    inputMode="url"
+                    placeholder="https://"
+                    value={tparams.headerMediaLink ?? ''}
+                    onChange={(e) => setTparams((p) => ({ ...p, headerMediaLink: e.target.value }))}
+                  />
+                </Field>
+              )}
+              {needs?.urlButtons.map((u) => {
+                const key = String(u.index);
+                const b = tparams.buttonUrl?.[key] ?? { source: 'fixed' as const, value: '' };
+                const set = (nb: VariableBinding) =>
+                  setTparams((p) => ({ ...p, buttonUrl: { ...p.buttonUrl, [key]: nb } }));
+                return (
+                  <fieldset key={key} className="space-y-2 rounded-xl border border-line p-3.5">
+                    <legend className="px-1 text-sm font-semibold text-fg">Botão “{u.text}”</legend>
+                    <p className="break-all text-xs text-muted">{u.url}</p>
+                    <Select
+                      aria-label={`O que vai no fim do link do botão ${u.text}`}
+                      value={b.source}
+                      onChange={(e) => {
+                        const source = e.target.value as VariableBinding['source'];
+                        set(
+                          source === 'name'
+                            ? { source }
+                            : { source, value: source === 'attribute' ? (attrKeys[0] ?? '') : '' },
+                        );
+                      }}
+                    >
+                      <option value="fixed">Texto fixo (igual para todos)</option>
+                      <option value="attribute" disabled={attrKeys.length === 0}>
+                        Coluna da planilha
+                      </option>
+                    </Select>
+                    {b.source === 'attribute' && (
+                      <Select
+                        aria-label="Coluna da planilha para o link"
+                        value={b.value ?? ''}
+                        onChange={(e) => set({ source: 'attribute', value: e.target.value })}
+                      >
+                        {attrKeys.map((k) => (
+                          <option key={k} value={k}>
+                            {k}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                    {b.source === 'fixed' && (
+                      <Input
+                        aria-label={`Fim do link do botão ${u.text}`}
+                        placeholder="Ex.: natal-2026"
+                        maxLength={200}
+                        value={b.value ?? ''}
+                        onChange={(e) => set({ source: 'fixed', value: e.target.value })}
+                      />
+                    )}
+                    {showErrors && tErrors[`buttonUrl.${u.index}`] && (
+                      <p className="text-xs font-medium text-danger">
+                        {tErrors[`buttonUrl.${u.index}`]}
+                      </p>
+                    )}
+                  </fieldset>
+                );
+              })}
+              {needs && needs.copyCode !== null && (
+                <Field
+                  label="Código do cupom"
+                  htmlFor="nc-coupon"
+                  hint="Aparece no botão de copiar. Até 20 caracteres."
+                  error={showErrors ? tErrors.couponCode : undefined}
+                >
+                  <Input
+                    id="nc-coupon"
+                    maxLength={20}
+                    placeholder="NATAL20"
+                    value={tparams.couponCode ?? ''}
+                    onChange={(e) => setTparams((p) => ({ ...p, couponCode: e.target.value }))}
+                  />
+                </Field>
+              )}
             </div>
             <div className="space-y-2">
               <p className="text-sm font-medium text-fg">Como fica a mensagem</p>
               <MessagePreview
+                media={needs?.headerMedia}
                 header={templateHeader(template)}
                 body={renderTemplate(body, values)}
                 footer={templateFooter(template)}
@@ -696,7 +822,10 @@ export function NewCampaignPage() {
             onBack={() => setStep(3)}
             onNext={() => {
               setShowErrors(true);
-              if (Object.keys(bErrors).length === 0) setStep(5);
+              if (Object.keys(bErrors).length === 0 && Object.keys(tErrors).length === 0) {
+                setShowErrors(false);
+                setStep(5);
+              }
             }}
           />
         </Card>
@@ -838,7 +967,7 @@ export function NewCampaignPage() {
             </div>
           </div>
           <NavButtons
-            onBack={() => setStep(vars.length ? 4 : 3)}
+            onBack={() => setStep(varsStep ? 4 : 3)}
             onNext={() => {
               setShowErrors(true);
               if (Object.keys(pErrors).length === 0) {
@@ -866,6 +995,8 @@ export function NewCampaignPage() {
           templateB={templateB}
           abSplit={abSplit}
           bindings={bindings}
+          templateParams={cleanParams()}
+          media={needs?.headerMedia ?? null}
           preview={renderTemplate(body, values)}
           capacity={capacity.data}
           capacityError={capacity.error}
@@ -893,6 +1024,8 @@ function ReviewStep(props: {
   templateB?: Template;
   abSplit: number;
   bindings: Record<string, VariableBinding>;
+  templateParams?: TemplateParams;
+  media: HeaderMedia | null;
   preview: string;
   capacity?: { limit: number | null; available: number | null; used24h: number };
   capacityError: unknown;
@@ -979,6 +1112,7 @@ function ReviewStep(props: {
         />
         <div className="mt-5">
           <MessagePreview
+            media={props.media}
             body={props.preview}
             header={templateHeader(props.template)}
             footer={templateFooter(props.template)}
@@ -1016,6 +1150,7 @@ function ReviewStep(props: {
         phoneNumberId={props.phones[0]?.id ?? ''}
         templates={props.templateB ? [props.template, props.templateB] : [props.template]}
         bindings={props.bindings}
+        templateParams={props.templateParams}
       />
 
       <Card>
@@ -1060,6 +1195,7 @@ function TestSend(props: {
   phoneNumberId: string;
   templates: Template[];
   bindings: Record<string, VariableBinding>;
+  templateParams?: TemplateParams;
 }) {
   const [to, setTo] = useState('');
   const [which, setWhich] = useState(props.templates[0]?.id ?? '');
@@ -1070,6 +1206,7 @@ function TestSend(props: {
         templateId: which,
         to,
         variables: props.bindings,
+        templateParams: props.templateParams,
       }),
   });
   return (

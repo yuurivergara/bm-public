@@ -162,7 +162,7 @@ export function randomCnpj(): string {
 
 export interface DispatchSeed {
   phones: { id: string; display: string }[];
-  templates: { a: string; b: string };
+  templates: { a: string; b: string; cupom: string };
   listId: string;
   listName: string;
 }
@@ -203,14 +203,23 @@ export async function seedDispatch(tenantId: string, size = 40): Promise<Dispatc
       values (${tenantId}, ${waba?.id}, ${`pn-${uid()}`}, ${`${e164.slice(0, -4)}${Math.floor(1000 + Math.random() * 8999)}`}, ${display}, 'Loja E2E', 'connected', 'GREEN') returning id`;
     phones.push({ id: p?.id as string, display });
   }
-  const tpl = async (name: string, text: string) => {
+  const tpl = async (
+    name: string,
+    text: string,
+    extra: { header?: object; buttons?: object[] } = {},
+  ) => {
+    const components = [
+      ...(extra.header ? [extra.header] : []),
+      { type: 'BODY', text, example: { body_text: [['Ana']] } },
+      {
+        type: 'BUTTONS',
+        buttons: [...(extra.buttons ?? []), { type: 'QUICK_REPLY', text: 'Não quero receber' }],
+      },
+    ];
     const [t] =
       await s`insert into message_templates (tenant_id, waba_id, meta_template_id, name, language, category, status, components)
       values (${tenantId}, ${waba?.id}, ${`tpl-${uid()}`}, ${name}, 'pt_BR', 'MARKETING', 'APPROVED',
-        ${s.json([
-          { type: 'BODY', text, example: { body_text: [['Ana']] } },
-          { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Não quero receber' }] },
-        ])}) returning id`;
+        ${s.json(components as unknown as postgres.JSONValue)}) returning id`;
     return t?.id as string;
   };
   const a = await tpl(
@@ -218,6 +227,22 @@ export async function seedDispatch(tenantId: string, size = 40): Promise<Dispatc
     'Oi, {{1}}! O Natal chegou com 20% de desconto na loja toda.',
   );
   const b = await tpl('oferta_natal_curta', '{{1}}, 20% de desconto só até domingo. Aproveite!');
+  const cupom = await tpl(
+    'cupom_natal',
+    'Oi, {{1}}! Seu cupom de Natal chegou. Vale até domingo.',
+    {
+      header: { type: 'HEADER', format: 'IMAGE', example: { header_handle: ['4::e2e'] } },
+      buttons: [
+        { type: 'COPY_CODE', text: 'Copiar código', example: 'NATAL20' },
+        {
+          type: 'URL',
+          text: 'Ver produto',
+          url: 'https://loja.exemplo.com/p/{{1}}',
+          example: ['tenis'],
+        },
+      ],
+    },
+  );
   const listName = 'Clientes de dezembro';
   const [list] =
     await s`insert into contact_lists (tenant_id, name) values (${tenantId}, ${listName}) returning id`;
@@ -231,5 +256,5 @@ export async function seedDispatch(tenantId: string, size = 40): Promise<Dispatc
     insert into contact_list_members (list_id, contact_id, tenant_id)
     select ${list?.id}, id, ${tenantId} from c`;
   await s`update contact_lists set size = ${size} where id = ${list?.id}`;
-  return { phones, templates: { a, b }, listId: list?.id as string, listName };
+  return { phones, templates: { a, b, cupom }, listId: list?.id as string, listName };
 }

@@ -1599,6 +1599,41 @@ Fontes (lidas em 2026-11-23): `templates/overview` ("Example template send paylo
   `biz_opaque_callback_data` (existência e tamanho).
 - `language.policy`: não encontrado nas páginas lidas (não enviamos).
 
+### 12.1 Modelos ricos no envio — validado em 17/12/2026 (f1-07)
+
+Fontes lidas em 2026-12-17: `templates/overview`, `templates/components`,
+`templates/marketing-templates/media-card-carousel-templates`, `.../limited-time-offer-templates`,
+`reference/whatsapp-business-phone-number/message-api` (MediaObject, HeaderObject),
+`business-phone-numbers/media`, `graph-api/guides/upload`.
+
+**Implementado** (`packages/meta-client` `templateComponents`; `apps/api/src/campaigns/render.ts`):
+- Cabeçalho de mídia: `{ "type": "header", "parameters": [{ "type": "image", "image": { "link": "https://…" } }] }`
+  (idem `video`/`document`). MediaObject: "Either `id` or `link` is required". Usamos `link` (o cliente informa um
+  link https público).
+- Botão de link com variável: `{ "type": "button", "sub_type": "url", "index": "1", "parameters": [{ "type": "text",
+  "text": "…" }] }`. `index` = posição do botão no template (com copiar-código no índice 0, o link é o 1). URL total
+  ≤ 2000 caracteres, variável no fim; enviamos o valor com percent-encoding.
+- Botão de copiar código: `{ "type": "button", "sub_type": "copy_code", "index": "0", "parameters": [{ "type":
+  "coupon_code", "coupon_code": "…" }] }`. 1 por template; exemplo ≤ 20 caracteres (`components`; a página de oferta
+  diz 15 para o código da oferta).
+- Upload de mídia (para `id`, ainda não usado): `POST /{phone-number-id}/media` multipart com `messaging_product`,
+  `file`, `type`; resposta `id`; **o id expira em 30 dias**. Limites: imagem jpeg/png/webp ≤ 5 MB (≤ 4096 px por
+  lado), vídeo mp4/3gpp ≤ 16 MB (H.264 + AAC), documento (pdf, txt, office) ≤ 100 MB.
+- Criação com mídia no cabeçalho: `example.header_handle` vem da Resumable Upload API — `POST /{app-id}/uploads`
+  (`file_name`, `file_length`, `file_type`) → `id: "upload:<sessão>"`; `POST /upload:<sessão>` com cabeçalhos
+  `file_offset: 0` e `Authorization: OAuth <token>`, corpo binário → `h` (handle). Tipos: pdf, jpeg, jpg, png, mp4.
+
+**⚠️ Ainda não implementado / a validar:**
+- Variável no **cabeçalho de texto** no envio: nenhuma página lida traz o exemplo de envio (só criação).
+- `filename` no documento do cabeçalho: não aparece no MediaObject lido.
+- **Oferta por tempo limitado**: a tabela diz que `expiration_time_ms` é um timestamp UNIX em ms, mas o exemplo usa
+  `1209600000` (14 dias em ms). Contraditório: não enviamos até confirmar.
+- **Carrossel** (2–10 cards, mesmo número de cards da criação, header image/video por card, até 2 botões): formato
+  confirmado, falta implementar (exige upload por card).
+- `quick_reply` com `payload` fora do carrossel: não encontrado.
+- Criar template com mídia pelo painel: falta decidir qual app faz o upload resumível (app Vendra do Tech Provider ou
+  o app próprio do cliente) e testar com app real.
+
 ## 13. Embedded Signup (Tech Provider) — S7
 
 Fontes (lidas em 2026-12-01; prefixo `WA/embedded-signup/`): `overview.md`, `implementation.md`,
