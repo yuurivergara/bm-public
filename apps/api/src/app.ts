@@ -41,6 +41,7 @@ import { ImportProcessor } from './contacts/import-processor.service';
 import { ImportsService } from './contacts/imports.service';
 import { CoreModule } from './core/core.module';
 import { HealthController } from './health/health.controller';
+import { InboxEvents } from './inbox/inbox-events.service';
 import { MailService } from './mail/mail.service';
 import { NumberCodeService } from './numbers/number-code.service';
 import { NumbersController } from './numbers/numbers.controller';
@@ -135,6 +136,7 @@ class AppModule {
         CampaignEngine,
         OnboardingService,
         MetaPoller,
+        InboxEvents,
         ...ASSET_WEBHOOK_HANDLERS,
         ...TEMPLATE_WEBHOOK_HANDLERS,
         ...MESSAGE_WEBHOOK_HANDLERS,

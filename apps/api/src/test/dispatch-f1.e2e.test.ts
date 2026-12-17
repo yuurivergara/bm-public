@@ -442,6 +442,30 @@ describe('números, teste, rampa e relatórios', () => {
     expect(num.totals.sent).toBeGreaterThan(0);
   });
 
+  it('resposta citando a mensagem do disparo aparece na caixa com o nome da campanha (F2)', async () => {
+    const from = `55${(firstPhones[1] as string).replace(/\D/g, '')}`;
+    const msg = sent().find((m) => m.to === from);
+    expect(msg).toBeTruthy();
+    const r = await sim.app.inject({
+      method: 'POST',
+      url: '/_sim/inbound',
+      payload: {
+        phoneId: msg?.phoneId,
+        from,
+        text: 'Qual o valor?',
+        contextWamid: msg?.wamid,
+        url: webhookUrl,
+      },
+    });
+    expect(r.statusCode, r.body).toBe(200);
+    await h.app.get(WebhookProcessor).drain();
+    const [m] = await h.admin<{ payload: { campaign?: { id: string } }; reply_to_wamid: string }[]>`
+      select payload, reply_to_wamid from inbox_messages
+       where tenant_id = ${tenantId} and wamid = ${r.json().wamid}`;
+    expect(m?.reply_to_wamid).toBe(msg?.wamid);
+    expect(m?.payload.campaign).toMatchObject({ id: firstCampaign, name: expect.any(String) });
+  });
+
   it('CSV com todos os destinatários', async () => {
     const res = await api(viewer, 'GET', `/campaigns/${firstCampaign}/export`);
     expect(res.statusCode).toBe(200);

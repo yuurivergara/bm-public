@@ -3,6 +3,7 @@ import { classifyMetaError, MetaApiError } from '@bm/meta-client';
 import { hashPhone, maskPhone, normalizePhone } from '@bm/shared';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { APP_CONFIG, type AppConfig } from '../config/config';
+import { addSystemNote, ingestInbound, notifyInbox } from '../inbox/inbox-ingest';
 import { OPT_OUT_LABEL } from '../templates/templates.service';
 import type {
   HandlerOutcome,
@@ -72,7 +73,7 @@ export class MessagesHandler implements WebhookFieldHandler {
     const statuses = Array.isArray(value.statuses) ? (value.statuses as Value[]) : [];
     const messages = Array.isArray(value.messages) ? (value.messages as Value[]) : [];
     for (const st of statuses) await this.status(ctx, st);
-    for (const m of messages) await this.inbound(ctx, m);
+    for (const m of messages) await this.inbound(ctx, value, m);
     if (!statuses.length && !messages.length) {
       return { outcome: 'ignored', reason: 'messages sem statuses nem messages' };
     }
@@ -100,7 +101,7 @@ export class MessagesHandler implements WebhookFieldHandler {
          where r.wamid = ${wamid}
          for update of r`)),
     ];
-    if (!r) return; // mensagem enviada fora da plataforma
+    if (!r) return this.inboxStatus(ctx, wamid, status, st);
     if (status === 'failed') {
       if (r.status === 'delivered' || r.status === 'read') return;
       const err = (Array.isArray(st.errors) ? st.errors[0] : undefined) as Value | undefined;
@@ -158,8 +159,52 @@ export class MessagesHandler implements WebhookFieldHandler {
        where id = ${r.id}`);
   }
 
-  private async inbound(ctx: WebhookHandlerContext, m: Value) {
-    const from = typeof m.from === 'string' ? m.from : undefined;
+  /** Status de uma mensagem enviada pela caixa de entrada (mesma ordem, nunca regride). */
+  private async inboxStatus(ctx: WebhookHandlerContext, wamid: string, status: string, st: Value) {
+    const [m] = [
+      ...(await ctx.tx.execute<{ id: string; status: string; conversation_id: string }>(sql`
+        select id, status, conversation_id from inbox_messages
+         where wamid = ${wamid} and direction = 'out' for update`)),
+    ];
+    if (!m) return; // mensagem enviada fora da plataforma
+    if (status === 'failed') {
+      if (m.status === 'delivered' || m.status === 'read' || m.status === 'failed') return;
+      const err = (Array.isArray(st.errors) ? st.errors[0] : undefined) as Value | undefined;
+      const code = Number(err?.code) || null;
+      const message =
+        code === 131047
+          ? 'A janela de 24 h fechou: envie um modelo'
+          : `${
+              classifyMetaError(
+                new MetaApiError({
+                  message: String(err?.title ?? err?.message ?? 'failed'),
+                  code,
+                  subcode: null,
+                  type: null,
+                  httpStatus: 200,
+                  fbtraceId: null,
+                  errorData: err?.error_data,
+                }),
+              ).description
+            }${code ? ` (código ${code})` : ''}`;
+      await ctx.tx.execute(sql`
+        update inbox_messages set status = 'failed', error_code = ${code}, error_message = ${message}
+         where id = ${m.id}`);
+    } else {
+      const target = RANK[status];
+      if (target === undefined || (RANK[m.status] ?? 99) >= target) return;
+      await ctx.tx.execute(sql`update inbox_messages set status = ${status} where id = ${m.id}`);
+    }
+    await notifyInbox(ctx.tx, ctx.tenantId, m.conversation_id);
+  }
+
+  private async inbound(ctx: WebhookHandlerContext, value: Value, m: Value) {
+    const conv = await ingestInbound(ctx.tx, ctx.tenantId, value, m);
+    if (conv) await notifyInbox(ctx.tx, ctx.tenantId, conv.conversationId);
+    // só a primeira entrega da mensagem conta como resposta/opt-out
+    if (conv && !conv.inserted) return;
+    const from =
+      (typeof m.from === 'string' && m.from ? m.from : undefined) ?? conv?.waPhone ?? undefined;
     if (!from) return;
     await this.markReply(ctx, from);
     let reason: 'opt_out_keyword' | 'opt_out_button' | undefined;
@@ -184,7 +229,17 @@ export class MessagesHandler implements WebhookFieldHandler {
       maskPhone(n.e164),
       reason,
     );
-    if (created) this.logger.log(`opt-out de ${maskPhone(n.e164)} (${reason})`);
+    if (created) {
+      this.logger.log(`opt-out de ${maskPhone(n.e164)} (${reason})`);
+      if (conv) {
+        await addSystemNote(
+          ctx.tx,
+          ctx.tenantId,
+          conv.conversationId,
+          'Pediu para não receber mais mensagens de marketing',
+        );
+      }
+    }
   }
 
   private async markReply(ctx: WebhookHandlerContext, from: string) {
